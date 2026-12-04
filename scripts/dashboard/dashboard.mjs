@@ -356,6 +356,23 @@ function excludedSet(wallet) {
   return set;
 }
 
+
+/** Short German label for who made a call, from IP and User-Agent. */
+function whoCalled(ip, ua, ownIp) {
+  const u = String(ua || "");
+  const i = String(ip || "").replace(/^::ffff:/, "");
+  if (!i && !u) return { label: "unbekannt", own: false };
+  const own = i === "127.0.0.1" || i === "::1" || (!!ownIp && i === ownIp);
+  let kind = "";
+  const bot = u.match(/(googlebot|bingbot|ahrefsbot|semrushbot|gptbot|claudebot|ccbot|bytespider|petalbot|yandexbot|censys|expanse|zgrab|masscan|nmap|nuclei|python-requests|go-http-client|okhttp|axios|node-fetch|undici|curl|wget|httpx|aiohttp)/i);
+  if (bot) kind = bot[1].toLowerCase();
+  else if (/bot|crawl|spider|scan/i.test(u)) kind = "Bot";
+  else if (/mozilla/i.test(u)) kind = /mobile|iphone|android/i.test(u) ? "Handy-Browser" : "Browser";
+  else if (u) kind = u.split(/[ /]/)[0].slice(0, 24);
+  const masked = i.includes(".") ? i.split(".").slice(0, 2).join(".") + ".x.x" : i.includes(":") ? i.split(":").slice(0, 3).join(":") + ":…" : i;
+  return { label: own ? "eigener Test" + (kind ? " (" + kind + ")" : "") : (kind || "?") + (masked ? " · " + masked : ""), own };
+}
+
 /** Reads the API's request log (one JSON object per line), last ~5 MB only. */
 function readRequests() {
   let text = "";
@@ -386,6 +403,8 @@ function readRequests() {
         payer: typeof r.payer === "string" ? r.payer.toLowerCase() : null,
         tx: typeof r.tx === "string" && /^0x[0-9a-fA-F]{64}$/.test(r.tx) ? r.tx : null,
         ms: Number(r.ms) || 0,
+        ip: typeof r.ip === "string" ? r.ip.slice(0, 64) : null,
+        ua: typeof r.ua === "string" ? r.ua.slice(0, 300) : null,
       });
     } catch {}
   }
@@ -423,7 +442,9 @@ function apiStats(wallet) {
   }
   out.avgMs = msN ? Math.round(msSum / msN) : 0;
   out.endpoints = [...ep.values()].sort((a, b) => b.usdc - a.usdc || b.calls - a.calls).slice(0, 12);
+  const ownIp = (readJson(path.join(HOME, "automaton.json")) || {}).publicHost || null;
   out.recent = rows.slice(-15).reverse().map((r) => ({
+    who: whoCalled(r.ip, r.ua, ownIp).label,
     at: new Date(r.t).toISOString(), endpoint: r.endpoint, status: r.status, paid: r.paid,
     internal: !!(r.payer && internal.has(r.payer)), usdc: r.usdc, tx: r.tx, ms: r.ms,
   }));
@@ -1039,8 +1060,8 @@ function render(d) {
     var eps = A.endpoints.length ? "<table><tr><th>Endpunkt</th><th>Aufrufe</th><th>bezahlt</th><th>Umsatz</th></tr>" + A.endpoints.map(function (e) { return '<tr><td><span class="chip">' + esc(e.endpoint) + "</span>" + (e.errors ? ' <span style="color:var(--red)">' + e.errors + " Fehler</span>" : "") + "</td><td>" + e.calls + "</td><td>" + e.paid + '</td><td class="num">' + money(e.usdc) + "</td></tr>"; }).join("") + "</table>" : '<div class="dim small" style="margin-top:10px">Diesen Monat noch keine Aufrufe.</div>';
     var rec = A.recent.length ? A.recent.map(function (r) {
       var cls = r.status >= 500 ? "bad" : r.status === 402 ? "pay" : r.status >= 200 && r.status < 300 ? "ok" : "";
-      return '<div><span class="st ' + cls + '">' + r.status + '</span><span class="chip">' + esc(r.endpoint) + '</span><span style="flex:1"></span>' +
-        (r.paid ? (r.internal ? '<span class="dim">Test</span>' : '<b class="pos">+' + money(r.usdc) + "</b>") : r.status === 402 ? '<span class="dim">Zahlung verlangt</span>' : "") +
+      return '<div><span class="st ' + cls + '">' + r.status + '</span><span class="chip">' + esc(r.endpoint) + '</span><span class="dim" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(r.who === "unbekannt" ? "" : r.who) + "</span>" +
+        (r.paid ? (r.internal ? '<span class="dim">Test</span>' : '<b class="pos">+' + money(r.usdc) + "</b>") : r.status === 402 ? '<span class="dim">Zahlung verlangt</span>' : r.status === 405 ? '<span class="dim">falsche Methode</span>' : "") +
         (r.tx ? ' <a href="https://basescan.org/tx/' + esc(r.tx) + '" target="_blank" rel="noopener">Beleg</a>' : "") + ' <span class="dim">' + esc(ago(r.at)) + "</span></div>"; }).join("") : '<div class="dim">Noch keine Aufrufe.</div>';
     $("apibody").innerHTML = '<div class="apik">' +
       '<div><div class="label">Aufrufe heute</div><div class="num sm">' + A.calls.today + '</div><div class="dim small">' + A.calls.month + " diesen Monat</div></div>" +
