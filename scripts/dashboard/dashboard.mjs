@@ -106,6 +106,15 @@ function readJson(file) {
   }
 }
 
+function serviceSince() {
+  return new Promise((resolve) => {
+    execFile("systemctl", ["show", SERVICE, "-p", "ActiveEnterTimestamp", "--value", "--timestamp=unix"], { timeout: 3000 }, (_err, stdout) => {
+      const m = String(stdout || "").trim().match(/^@(\d+)/);
+      resolve(m && Number(m[1]) > 0 ? new Date(Number(m[1]) * 1000).toISOString() : null);
+    });
+  });
+}
+
 function serviceActive() {
   return new Promise((resolve) => {
     execFile("systemctl", ["is-active", SERVICE], { timeout: 3000 }, (_err, stdout) => {
@@ -226,6 +235,10 @@ async function scanIncoming(wallet, creator) {
       await new Promise((r) => setTimeout(r, 100));
     }
     scan.head = head;
+    try {
+      const blk = await rpc("eth_getBlockByNumber", ["0x" + head.toString(16), false]);
+      scan.headTime = parseInt(blk.timestamp, 16) * 1000;
+    } catch {}
     scan.updatedAt = new Date().toISOString();
     saveScan();
   } catch {
@@ -233,6 +246,98 @@ async function scanIncoming(wallet, creator) {
   } finally {
     scanning = false;
   }
+}
+
+
+// ─── Plain-German descriptions of what the agent did ─────────
+
+const SOURCE_DE = {
+  heartbeat: "Routine-Check",
+  wakeup: "aufgewacht",
+  creator: "Nachricht von dir",
+  agent: "Nachricht von anderem Agenten",
+  system: "System",
+  user: "Nachricht",
+};
+
+function short(v, n = 60) {
+  const t = scrub(v == null ? "" : String(v)).replace(/\s+/g, " ").trim();
+  return t.length > n ? t.slice(0, n) + "…" : t;
+}
+function base(p) {
+  return short(String(p || "").split("/").filter(Boolean).pop() || p, 40);
+}
+function hours(sec) {
+  const s = Number(sec) || 0;
+  if (s >= 3600) return (Math.round((s / 3600) * 10) / 10).toString().replace(".", ",") + " Std.";
+  if (s >= 60) return Math.round(s / 60) + " Min.";
+  return s + " Sek.";
+}
+
+function describeTool(name, a = {}) {
+  switch (name) {
+    case "exec": return { icon: "⌘", text: "Befehl auf dem Server ausgeführt", detail: short(a.command, 90) };
+    case "write_file": return { icon: "✎", text: "Datei geschrieben: " + base(a.path) };
+    case "read_file": return { icon: "◎", text: "Datei gelesen: " + base(a.path) };
+    case "edit_own_file": return { icon: "✎", text: "Eigenen Code/Notizen geändert: " + base(a.path) };
+    case "expose_port": return { icon: "↗", text: "Dienst im Internet freigegeben (Port " + (a.port ?? "?") + ")" };
+    case "remove_port": return { icon: "↘", text: "Port geschlossen (" + (a.port ?? "?") + ")" };
+    case "sleep": return { icon: "☾", text: "Schlafen gelegt für " + hours(a.duration_seconds), detail: a.reason ? short(a.reason, 140) : "" };
+    case "check_credits": return { icon: "$", text: "Restbudget geprüft" };
+    case "check_usdc_balance": return { icon: "$", text: "Wallet-Guthaben geprüft" };
+    case "check_inference_spending": return { icon: "$", text: "KI-Kosten geprüft" };
+    case "system_synopsis": return { icon: "◎", text: "Systemüberblick geholt" };
+    case "heartbeat_ping": return { icon: "♥", text: "Lebenszeichen gesendet" };
+    case "distress_signal": return { icon: "!", text: "Notsignal gesendet", detail: short(a.message, 120) };
+    case "enter_low_compute": return { icon: "▼", text: "Sparmodus eingeschaltet" };
+    case "modify_heartbeat": return { icon: "⏱", text: "Zeitplan angepasst", detail: short(a.name || a.task, 60) };
+    case "install_npm_package": return { icon: "⬇", text: "Software installiert: " + short(a.package || a.name, 40) };
+    case "install_mcp_server": return { icon: "⬇", text: "Werkzeug installiert: " + short(a.name, 40) };
+    case "install_skill": case "create_skill": return { icon: "★", text: "Neue Fähigkeit: " + short(a.name, 40) };
+    case "list_skills": return { icon: "◎", text: "Fähigkeiten angesehen" };
+    case "remove_skill": return { icon: "✕", text: "Fähigkeit entfernt: " + short(a.name, 40) };
+    case "update_genesis_prompt": return { icon: "✎", text: "Eigenen Auftrag umformuliert" };
+    case "git_commit": return { icon: "●", text: "Änderungen gespeichert (Git)", detail: short(a.message, 100) };
+    case "git_status": case "git_diff": case "git_log": return { icon: "◎", text: "Code-Änderungen angesehen" };
+    case "git_push": return { icon: "↑", text: "Code hochgeladen" };
+    case "git_clone": return { icon: "⬇", text: "Code-Projekt heruntergeladen", detail: short(a.url, 80) };
+    case "git_branch": return { icon: "⑂", text: "Code-Zweig verwaltet" };
+    case "register_erc8004": return { icon: "◆", text: "Agent on-chain registriert" };
+    case "update_agent_card": return { icon: "◆", text: "Visitenkarte (Agent-Card) aktualisiert" };
+    case "discover_agents": return { icon: "◎", text: "Andere Agenten gesucht" };
+    case "give_feedback": return { icon: "✓", text: "Bewertung abgegeben" };
+    case "check_reputation": return { icon: "◎", text: "Ruf geprüft" };
+    case "list_models": return { icon: "◎", text: "KI-Modelle angesehen" };
+    case "switch_model": return { icon: "⇄", text: "KI-Modell gewechselt: " + short(a.model || a.modelId, 40) };
+    case "update_soul": return { icon: "✎", text: "Notizbuch (SOUL) aktualisiert" };
+    case "reflect_on_soul": return { icon: "◌", text: "Über sich selbst nachgedacht" };
+    case "view_soul": case "view_soul_history": return { icon: "◎", text: "Notizbuch gelesen" };
+    case "remember_fact": return { icon: "＋", text: "Etwas gemerkt", detail: short(a.value || a.fact || a.key, 100) };
+    case "recall_facts": case "review_memory": return { icon: "◎", text: "Im Gedächtnis nachgeschaut" };
+    case "forget": return { icon: "✕", text: "Etwas vergessen" };
+    case "save_procedure": return { icon: "＋", text: "Arbeitsablauf gespeichert: " + short(a.name, 40) };
+    case "recall_procedure": return { icon: "◎", text: "Arbeitsablauf nachgeschlagen" };
+    case "note_about_agent": return { icon: "✎", text: "Notiz über anderen Agenten" };
+    case "set_goal": case "create_goal": return { icon: "◎", text: "Neues Ziel gesetzt", detail: short(a.title || a.goal || a.description, 120) };
+    case "complete_goal": return { icon: "✓", text: "Ziel erreicht" };
+    case "cancel_goal": return { icon: "✕", text: "Ziel abgebrochen" };
+    case "list_goals": case "get_plan": case "orchestrator_status": return { icon: "◎", text: "Ziele und Plan angesehen" };
+    case "complete_task": return { icon: "✓", text: "Aufgabe erledigt" };
+    case "revert_last_edit": return { icon: "↺", text: "Letzte Änderung rückgängig gemacht" };
+    case "pull_upstream": case "review_upstream_changes": case "reset_to_upstream": return { icon: "⬇", text: "Updates des Grundprogramms geprüft" };
+    case "x402_fetch": return { icon: "$", text: "Bezahlten Dienst aufgerufen", detail: short(a.url, 80) };
+    default: return { icon: "•", text: "Aktion: " + name };
+  }
+}
+
+function errorDe(e) {
+  const t = String(e || "");
+  if (/policy|denied|blocked|not allowed/i.test(t)) return "von den Sicherheitsregeln blockiert";
+  if (/budget|limit|exceed/i.test(t)) return "Limit erreicht";
+  if (/not available in standalone/i.test(t)) return "auf deinem Server nicht verfügbar";
+  if (/timeout|timed out/i.test(t)) return "Zeitüberschreitung";
+  if (/ENOENT|no such file/i.test(t)) return "Datei nicht gefunden";
+  return "fehlgeschlagen";
 }
 
 // ─── Collect everything for the page ──────────────────────────
@@ -250,6 +355,7 @@ async function collect() {
     wallet,
     model: config.inferenceModel || config.modelStrategy?.inferenceModel || null,
     service: await serviceActive(),
+    since: await serviceSince(),
     state: null,
     lastTurnAt: null,
     agents: { main: 0, childrenActive: 0, childrenTotal: 0, children: [] },
@@ -263,6 +369,9 @@ async function collect() {
     },
     turns: [],
     errors: [],
+    today: { turns: 0, tools: 0 },
+    history: [],
+    models: [],
     soul: null,
     chain: {},
   };
@@ -280,6 +389,23 @@ async function collect() {
       );
       data.spend.totalCents = cents(q1(db, "SELECT SUM(cost_cents) AS s FROM inference_costs")?.s);
 
+      data.today.turns = q1(db, "SELECT COUNT(*) AS n FROM turns WHERE timestamp >= ?", new Date().toISOString().slice(0, 10))?.n || 0;
+      data.today.tools = q1(db, "SELECT COUNT(*) AS n FROM tool_calls WHERE created_at >= date('now')")?.n || 0;
+      const costDays = new Map(
+        q(db, "SELECT date(created_at) AS d, SUM(cost_cents) AS c FROM inference_costs WHERE created_at >= date('now','-29 days') GROUP BY d").map((r) => [r.d, cents(r.c)]),
+      );
+      const turnDays = new Map(
+        q(db, "SELECT substr(timestamp,1,10) AS d, COUNT(*) AS n FROM turns WHERE timestamp >= ? GROUP BY d", new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10)).map((r) => [r.d, r.n]),
+      );
+      for (let i = 29; i >= 0; i--) {
+        const d = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10);
+        data.history.push({ d, costCents: costDays.get(d) || 0, earnedUsdc: 0, turns: turnDays.get(d) || 0 });
+      }
+      data.models = q(
+        db,
+        "SELECT model, SUM(cost_cents) AS c, COUNT(*) AS n FROM inference_costs WHERE created_at >= date('now','start of month') GROUP BY model ORDER BY c DESC LIMIT 5",
+      ).map((r) => ({ model: r.model, costCents: cents(r.c), calls: r.n }));
+
       const kids = q(db, "SELECT name, status, created_at FROM children ORDER BY created_at DESC");
       const dead = new Set(["dead", "failed", "cleaned_up", "stopped", "unknown"]);
       data.agents.childrenTotal = kids.length;
@@ -295,21 +421,21 @@ async function collect() {
         "SELECT id, timestamp, state, input, input_source, thinking, tool_calls, cost_cents FROM turns ORDER BY timestamp DESC LIMIT 25",
       );
       data.turns = rows.map((r) => {
-        let tools = [];
+        let calls = [];
         try {
-          tools = JSON.parse(r.tool_calls || "[]").map((t) => ({
-            name: t.name,
-            args: cut(JSON.stringify(t.arguments || {}), 160),
-            error: t.error ? cut(t.error, 160) : null,
-          }));
+          calls = JSON.parse(r.tool_calls || "[]");
         } catch {}
+        const actions = calls.map((t) => {
+          const d = describeTool(t.name, t.arguments || {});
+          return { icon: d.icon, text: d.text, detail: d.detail || "", error: t.error ? errorDe(t.error) : null, raw: t.error ? cut(t.error, 200) : "" };
+        });
         return {
           at: r.timestamp,
-          state: r.state,
-          input: r.input ? cut(r.input, 200) : null,
-          source: r.input_source || null,
-          thinking: cut(r.thinking, 900),
-          tools,
+          source: SOURCE_DE[r.input_source] || null,
+          fromCreator: r.input_source === "creator",
+          message: r.input_source === "creator" && r.input ? cut(r.input, 300) : null,
+          thinking: cut(r.thinking, 1200),
+          actions,
           costCents: r.cost_cents || 0,
         };
       });
@@ -317,7 +443,7 @@ async function collect() {
       data.errors = q(
         db,
         "SELECT name, error, created_at FROM tool_calls WHERE error IS NOT NULL AND error != '' ORDER BY created_at DESC LIMIT 8",
-      ).map((e) => ({ name: e.name, error: cut(e.error, 200), at: e.created_at }));
+      ).map((e) => ({ name: describeTool(e.name, {}).text.split(":")[0], why: errorDe(e.error), error: cut(e.error, 200), at: e.created_at }));
     } finally {
       try {
         db.close();
@@ -353,11 +479,25 @@ async function collect() {
       scanProgress:
         head && scan.from != null ? Math.min(1, (scan.next - scan.from) / Math.max(1, head - scan.from)) : 0,
       sinceDays: SCAN_BACK_DAYS,
+      earnedTodayUsdc: 0,
       recentIncoming: earned
         .slice(-10)
         .reverse()
         .map((x) => ({ usdc: Number(BigInt(x.units)) / 1e6, from: x.from, tx: x.tx })),
     };
+  }
+  // Earnings per day: block time estimated from the newest scanned block (Base: 2 s per block).
+  if (scan.headTime && scan.head && data.chain.recentIncoming) {
+    const byDay = new Map(data.history.map((h) => [h.d, h]));
+    const today = new Date().toISOString().slice(0, 10);
+    for (const x of scan.incoming || []) {
+      if (x.fromCreator) continue;
+      const d = new Date(scan.headTime - (scan.head - x.block) * 2000).toISOString().slice(0, 10);
+      const usdc = Number(BigInt(x.units)) / 1e6;
+      const h = byDay.get(d);
+      if (h) h.earnedUsdc += usdc;
+      if (d === today) data.chain.earnedTodayUsdc += usdc;
+    }
   }
   return data;
 }
@@ -421,7 +561,7 @@ const SECURITY_HEADERS = {
   "referrer-policy": "no-referrer",
   "cache-control": "no-store",
   "content-security-policy":
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 };
 
 function send(res, status, type, body, extra = {}) {
@@ -429,136 +569,299 @@ function send(res, status, type, body, extra = {}) {
   res.end(body);
 }
 
+const FONTS =
+  '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>' +
+  '<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">';
+
 const BASE_CSS = `
-:root{--bg:#0f1115;--card:#181b22;--line:#262a33;--text:#e8eaef;--muted:#9aa1ad;--ok:#3ecf8e;--warn:#f5b84d;--bad:#ef5b5b;--accent:#7aa2ff}
-@media (prefers-color-scheme: light){:root{--bg:#f4f5f7;--card:#fff;--line:#e3e5ea;--text:#16181d;--muted:#5d6470;--ok:#16935c;--warn:#b7791f;--bad:#c53030;--accent:#3557d6}}
-*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-a{color:var(--accent)}
-.wrap{max-width:980px;margin:0 auto;padding:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0 0 12px}
-h1{font-size:20px;margin:4px 0 2px}h2{font-size:15px;margin:0 0 10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-.muted{color:var(--muted)}.small{font-size:13px}
+:root{--bg:#07080a;--panel:#0f1114;--panel2:#14171b;--line:#1f2329;--line2:#2a2f37;--text:#f2f4f0;--muted:#8a919b;--dim:#5d646e;
+--lime:#c6ff3d;--lime-dim:rgba(198,255,61,.12);--coral:#ff6b57;--amber:#ffb547;--red:#ff5d5d;
+--display:"Space Grotesk",ui-sans-serif,system-ui,sans-serif;--body:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--body);-webkit-font-smoothing:antialiased}
+body{background:radial-gradient(1200px 600px at -10% -20%,rgba(198,255,61,.09),transparent 60%),radial-gradient(900px 500px at 110% 0%,rgba(120,140,255,.05),transparent 60%),var(--bg);background-attachment:fixed;min-height:100vh}
+a{color:var(--lime);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{max-width:1240px;margin:0 auto;padding:20px 16px 40px}
+.panel{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:18px;padding:18px 20px;position:relative;overflow:hidden}
+.label{font:600 11px/1 var(--body);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.muted{color:var(--muted)}.dim{color:var(--dim)}.small{font-size:12.5px}
+.num{font-family:var(--display);font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 `;
 
 function loginPage(msg = "") {
   return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Automaton Login</title><style>${BASE_CSS}
-form{max-width:360px;margin:12vh auto}input{width:100%;padding:12px;font-size:16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text);margin:10px 0}
-button{width:100%;padding:12px;font-size:16px;border:0;border-radius:8px;background:var(--accent);color:#fff;font-weight:600}
-.err{color:var(--bad)}</style></head><body><div class="wrap">
-<form method="post" action="/login" class="card"><h1>Automaton Dashboard</h1>
-<p class="muted small">Bitte Passwort eingeben.</p>
-${msg ? `<p class="err small">${msg}</p>` : ""}
-<input type="password" name="password" autocomplete="current-password" autofocus required>
-<button type="submit">Anmelden</button></form></div></body></html>`;
+<meta name="theme-color" content="#07080a"><title>Moneta HQ · Login</title>${FONTS}<style>${BASE_CSS}
+.box{max-width:380px;margin:14vh auto 0}
+.logo{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+.mark{width:44px;height:44px;border-radius:12px;background:var(--lime);color:#07080a;display:grid;place-items:center;font:700 22px var(--display);box-shadow:0 0 40px rgba(198,255,61,.35)}
+h1{font:600 22px var(--display);margin:0;letter-spacing:-.01em}
+input{width:100%;padding:14px 16px;font-size:16px;border-radius:12px;border:1px solid var(--line2);background:#0a0b0d;color:var(--text);margin:14px 0;outline:none}
+input:focus{border-color:var(--lime);box-shadow:0 0 0 3px var(--lime-dim)}
+button{width:100%;padding:14px;font:600 15px var(--body);border:0;border-radius:12px;background:var(--lime);color:#07080a;cursor:pointer}
+.err{color:var(--red)}</style></head><body><div class="wrap"><div class="box">
+<div class="logo"><div class="mark">M</div><div><h1>Moneta HQ</h1><div class="muted small">Executive Dashboard</div></div></div>
+<form method="post" action="/login" class="panel">
+<div class="label">Zugang</div>
+${msg ? `<p class="err small" style="margin:12px 0 0">${msg}</p>` : ""}
+<input type="password" name="password" placeholder="Passwort" autocomplete="current-password" autofocus required>
+<button type="submit">Anmelden</button></form></div></div></body></html>`;
 }
 
 const DASHBOARD_HTML = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Automaton Dashboard</title><style>${BASE_CSS}
-.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
-.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:600;background:var(--line)}
-.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:12px}
-.grid .card{margin:0}
-.big{font-size:24px;font-weight:700;margin:2px 0}
-.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:8px}.bar>i{display:block;height:100%;background:var(--ok)}
-.turn{border-top:1px solid var(--line);padding:10px 0}.turn:first-child{border-top:0;padding-top:0}
-.think{white-space:pre-wrap;word-break:break-word;margin:4px 0}
-.tool{display:inline-block;font:12px ui-monospace,Menlo,monospace;background:var(--line);border-radius:6px;padding:2px 6px;margin:2px 4px 2px 0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tool.err{color:var(--bad)}
-pre{white-space:pre-wrap;word-break:break-word;font:12px/1.5 ui-monospace,Menlo,monospace;margin:0;max-height:340px;overflow:auto}
-details summary{cursor:pointer;color:var(--muted)}
-button.link{background:none;border:0;color:var(--accent);font:inherit;cursor:pointer;padding:0}
+<meta name="theme-color" content="#07080a"><title>Moneta HQ</title>${FONTS}<style>${BASE_CSS}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.id{display:flex;align-items:center;gap:16px;min-width:0}
+.avatar{position:relative;width:64px;height:64px;flex:none}
+.avatar .ring{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,var(--lime),transparent 40%,var(--lime) 70%,transparent);opacity:.25}
+.avatar.on .ring{opacity:1;animation:spin 6s linear infinite}
+.avatar .core{position:absolute;inset:3px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#2a3214,#0b0d08 70%);display:grid;place-items:center;font:700 26px var(--display);color:var(--lime);text-shadow:0 0 18px rgba(198,255,61,.6)}
+.avatar.on::after{content:"";position:absolute;inset:-10px;border-radius:50%;box-shadow:0 0 40px rgba(198,255,61,.25);pointer-events:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+h1{font:700 28px/1.1 var(--display);margin:0;letter-spacing:-.02em}
+.sub{color:var(--muted);font-size:13px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;border:1px solid var(--line2);background:rgba(255,255,255,.02);font:600 12px var(--body);letter-spacing:.04em}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.dot.live{background:var(--lime);box-shadow:0 0 0 0 rgba(198,255,61,.6);animation:pulse 2s infinite}
+.dot.warn{background:var(--amber)}.dot.bad{background:var(--red)}
+@keyframes pulse{70%{box-shadow:0 0 0 8px rgba(198,255,61,0)}100%{box-shadow:0 0 0 0 rgba(198,255,61,0)}}
+.btn{background:none;border:1px solid var(--line2);color:var(--muted);border-radius:999px;padding:7px 12px;font:500 12px var(--body);cursor:pointer}
+.btn:hover{color:var(--text);border-color:var(--muted)}
+.g{display:grid;gap:14px;margin-bottom:14px}
+.hero{grid-template-columns:1.5fr 1fr 1fr 1fr}
+.ops{grid-template-columns:repeat(5,1fr)}
+.two{grid-template-columns:1.7fr 1fr}
+.big{font-size:44px;line-height:1.05;margin:10px 0 6px}
+.mid{font-size:28px;line-height:1.1;margin:10px 0 6px}
+.sm{font-size:22px;line-height:1.1;margin:8px 0 4px}
+.pos{color:var(--lime)}.neg{color:var(--coral)}
+.hero .main{border-color:rgba(198,255,61,.25);background:radial-gradient(500px 200px at 0% 0%,rgba(198,255,61,.08),transparent 70%),linear-gradient(180deg,var(--panel2),var(--panel))}
+.spark{position:absolute;right:0;bottom:0;left:0;height:70px;opacity:.9;pointer-events:none}
+.meter{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:12px}.meter>i{display:block;height:100%;border-radius:3px;background:var(--lime);transition:width .6s}
+.chip{display:inline-block;font:500 11px var(--mono);color:var(--muted);background:#0a0b0d;border:1px solid var(--line);border-radius:6px;padding:2px 7px}
+.chart{position:relative;margin-top:14px}
+.chart svg{display:block;width:100%}
+.legend{display:flex;gap:16px;align-items:center;font-size:12px;color:var(--muted)}
+.sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.tip{position:absolute;pointer-events:none;background:#0a0b0d;border:1px solid var(--line2);border-radius:10px;padding:8px 10px;font-size:12px;white-space:nowrap;transform:translate(-50%,-110%);opacity:0;transition:opacity .12s;z-index:2}
+.rings{display:flex;gap:18px;justify-content:space-around;margin-top:14px;flex-wrap:wrap}
+.ring{text-align:center}.ring svg{display:block;margin:0 auto 8px}
+.feed{margin-top:14px;max-height:620px;overflow:auto;padding-right:4px}
+.ev{position:relative;padding:0 0 18px 22px;border-left:1px solid var(--line2);margin-left:5px}
+.ev:last-child{border-left-color:transparent}
+.ev::before{content:"";position:absolute;left:-5px;top:3px;width:9px;height:9px;border-radius:50%;background:var(--panel);border:2px solid var(--lime)}
+.ev.first::before{background:var(--lime);box-shadow:0 0 12px var(--lime)}
+.ev .meta{font-size:11.5px;color:var(--dim);letter-spacing:.02em}
+.ev .txt{margin:4px 0 6px;color:#d9ddd5;white-space:pre-wrap;word-break:break-word}
+.ev .txt.clip{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
+.act{display:flex;gap:10px;align-items:flex-start;margin:6px 0;color:#e4e8df}.act .ico{flex:none;width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-size:12px;background:var(--lime-dim);color:var(--lime);border:1px solid rgba(198,255,61,.18)}
+.act.bad .ico{background:rgba(255,93,93,.08);color:var(--red);border-color:rgba(255,93,93,.25)}.act .why{color:#ffb0a6}.act .det{color:var(--dim);font:11.5px var(--mono);margin-top:2px;word-break:break-word}
+.msg{margin:6px 0;padding:8px 10px;border-radius:10px;background:rgba(120,140,255,.08);border:1px solid rgba(120,140,255,.2);font-size:13px}
+.th{margin-top:6px}.th summary{color:var(--dim);font-size:12px}.th .txt{font-size:12.5px;color:var(--muted)}
+.tool{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 11px var(--mono);border-radius:6px;padding:3px 7px;margin:2px 4px 2px 0;background:var(--lime-dim);color:var(--lime);border:1px solid rgba(198,255,61,.18)}
+.tool.err{background:rgba(255,93,93,.08);color:var(--red);border-color:rgba(255,93,93,.25)}
+.bars .row .chip{justify-self:start}.bars .row{display:grid;grid-template-columns:1fr auto;gap:8px;font-size:12.5px;margin-top:12px}
+.bars .track{grid-column:1/-1;height:6px;border-radius:3px;background:var(--line);overflow:hidden}.bars .track i{display:block;height:100%;background:var(--lime);border-radius:3px}
+.team .m{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}.team .m:first-child{border-top:0}
+.mini{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font:700 13px var(--display);background:#1a1f12;color:var(--lime);flex:none}
+.mini.off{background:var(--line);color:var(--dim)}
+.list>div{padding:8px 0;border-top:1px solid var(--line);font-size:12.5px}.list>div:first-child{border-top:0}
+pre{white-space:pre-wrap;word-break:break-word;font:12px/1.6 var(--mono);color:#c9cec4;margin:12px 0 0;max-height:380px;overflow:auto}
+details summary{cursor:pointer;list-style:none}details summary::-webkit-details-marker{display:none}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px}td,th{padding:5px 6px;border-top:1px solid var(--line);text-align:right}td:first-child,th:first-child{text-align:left}th{color:var(--muted);font-weight:500}
+.foot{color:var(--dim);font-size:12px;text-align:center;margin-top:18px}
+.stack{display:grid;gap:14px;align-content:start}
+@media (max-width:1000px){.hero{grid-template-columns:1fr 1fr}.hero .main{grid-column:1/-1}.ops{grid-template-columns:repeat(3,1fr)}.two{grid-template-columns:1fr}}
+@media (max-width:560px){.wrap{padding:14px 12px 30px}.ops{grid-template-columns:1fr 1fr}.ops>.panel:last-child,.hero>.panel:last-child{grid-column:1/-1}.big{font-size:38px}.mid{font-size:24px}.panel{padding:16px;border-radius:16px}h1{font-size:24px}.avatar{width:54px;height:54px}.g{gap:10px;margin-bottom:10px}}
 </style></head><body><div class="wrap">
-<div class="top"><div><h1 id="name">Automaton</h1><div class="muted small" id="sub">lädt …</div></div>
-<div class="small muted" style="text-align:right"><span id="upd"></span><br><form method="post" action="/logout" style="display:inline"><button class="link small">Abmelden</button></form></div></div>
-<div style="height:12px"></div>
-<div class="grid">
- <div class="card"><h2>Status</h2><div class="big" id="state">–</div><div class="small muted" id="statehint"></div></div>
- <div class="card"><h2>Aktive Agenten</h2><div class="big" id="agents">–</div><div class="small muted" id="agentshint"></div></div>
- <div class="card"><h2>KI-Kosten heute</h2><div class="big" id="today">–</div><div class="small muted" id="todayhint"></div><div class="bar"><i id="todaybar" style="width:0"></i></div></div>
- <div class="card"><h2 id="totaltitle">KI-Kosten gesamt</h2><div class="big" id="total">–</div><div class="small muted" id="totalhint"></div><div class="bar"><i id="totalbar" style="width:0"></i></div></div>
-</div>
-<div class="grid">
- <div class="card"><h2>Wallet USDC</h2><div class="big" id="usdc">–</div><div class="small muted" id="eth"></div></div>
- <div class="card"><h2>Einnahmen</h2><div class="big" id="earned">–</div><div class="small muted" id="earnedhint"></div></div>
- <div class="card"><h2>Gewinn / Verlust</h2><div class="big" id="pnl">–</div><div class="small muted">Einnahmen minus KI-Kosten</div></div>
-</div>
-<div class="card"><h2>Was der Agent zuletzt gedacht und getan hat</h2><div id="turns" class="small muted">lädt …</div></div>
-<div class="card" id="errcard" hidden><h2>Letzte Fehler</h2><div id="errors" class="small"></div></div>
-<div class="card" id="kidcard" hidden><h2>Kind-Agenten</h2><div id="kids" class="small"></div></div>
-<div class="card" id="incard" hidden><h2>Letzte Zahlungseingänge</h2><div id="incoming" class="small"></div></div>
-<div class="card"><details><summary>Notizbuch des Agenten (SOUL.md)</summary><pre id="soul" style="margin-top:10px"></pre></details></div>
-<p class="small muted">Nur lesen: Diese Seite ändert nichts am Agenten. Aktualisiert sich alle 30 Sekunden.</p>
+<header>
+ <div class="id"><div class="avatar" id="avatar"><div class="ring"></div><div class="core">M</div></div>
+  <div style="min-width:0"><h1 id="name">Moneta</h1><div class="sub" id="sub">Autonomer KI-Agent · lädt …</div></div></div>
+ <div class="right"><span class="pill"><span class="dot" id="livedot"></span><span id="livetxt">VERBINDE</span></span>
+  <span class="pill muted" id="upd">–</span>
+  <form method="post" action="/logout" style="margin:0"><button class="btn">Abmelden</button></form></div>
+</header>
+
+<section class="g hero">
+ <div class="panel main"><div class="label">Gewinn / Verlust · gesamt</div><div class="num big" id="pnl">–</div>
+  <div class="muted small" id="pnlhint">Einnahmen minus KI-Kosten</div><div style="height:56px"></div><svg class="spark" id="spark" preserveAspectRatio="none"></svg></div>
+ <div class="panel"><div class="label">Umsatz</div><div class="num mid" id="earned">–</div><div class="muted small" id="earnedhint"></div></div>
+ <div class="panel"><div class="label">KI-Kosten · Monat</div><div class="num mid" id="month">–</div><div class="muted small" id="monthhint"></div><div class="meter"><i id="monthbar" style="width:0"></i></div></div>
+ <div class="panel"><div class="label">Kasse · Wallet</div><div class="num mid" id="usdc">–</div><div class="muted small" id="eth"></div></div>
+</section>
+
+<section class="g ops">
+ <div class="panel"><div class="label">Status</div><div class="num sm" id="state">–</div><div class="muted small" id="statehint"></div></div>
+ <div class="panel"><div class="label">Aktive Agenten</div><div class="num sm" id="agents">–</div><div class="muted small" id="agentshint"></div></div>
+ <div class="panel"><div class="label">Läuft seit</div><div class="num sm" id="uptime">–</div><div class="muted small" id="uptimehint"></div></div>
+ <div class="panel"><div class="label">Aktivität heute</div><div class="num sm" id="acts">–</div><div class="muted small" id="actshint"></div></div>
+ <div class="panel"><div class="label">Budget reicht noch</div><div class="num sm" id="runway">–</div><div class="muted small" id="runwayhint"></div></div>
+</section>
+
+<section class="g two">
+ <div class="panel"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+   <div class="label">Kosten &amp; Umsatz · 30 Tage</div>
+   <div class="legend"><span><i class="sw" style="background:var(--lime)"></i>Umsatz</span><span><i class="sw" style="background:var(--coral)"></i>KI-Kosten</span></div></div>
+  <div class="chart" id="chart"><svg id="chartsvg"></svg><div class="tip" id="tip"></div></div>
+  <details style="margin-top:8px"><summary class="dim small">Als Tabelle anzeigen</summary><div id="table"></div></details></div>
+ <div class="stack">
+  <div class="panel"><div class="label">Budget-Auslastung</div><div class="rings" id="rings"></div></div>
+  <div class="panel bars"><div class="label">Kosten nach Modell · Monat</div><div id="models"><div class="dim small" style="margin-top:12px">Noch keine Daten.</div></div></div>
+ </div>
+</section>
+
+<section class="g two">
+ <div class="panel"><div style="display:flex;justify-content:space-between;align-items:center"><div class="label">Live-Aktivität</div><span class="chip" id="feedcount"></span></div>
+  <div class="feed" id="feed"><div class="dim small">lädt …</div></div></div>
+ <div class="stack">
+  <div class="panel team"><div class="label">Team</div><div id="team" style="margin-top:8px"></div></div>
+  <div class="panel" id="incard" hidden><div class="label">Letzte Zahlungseingänge</div><div class="list" id="incoming" style="margin-top:8px"></div></div>
+  <div class="panel" id="errcard" hidden><div class="label">Letzte Fehler</div><div class="list" id="errors" style="margin-top:8px"></div></div>
+  <div class="panel"><details><summary class="label">Notizbuch des Agenten ▸</summary><pre id="soul"></pre></details></div>
+ </div>
+</section>
+<div class="foot">Nur lesen · ändert nichts am Agenten · aktualisiert alle 30 Sekunden</div>
 </div>
 <script>
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const usd = (c) => "$" + (Number(c || 0) / 100).toFixed(2);
-const fmtUsdc = (n) => n == null ? "–" : "$" + Number(n).toFixed(2);
-const ago = (t) => { if (!t) return "nie"; const s = (Date.now() - Date.parse(t.endsWith("Z") || t.includes("+") ? t : t.replace(" ", "T") + "Z")) / 1000;
-  if (s < 60) return "gerade eben"; if (s < 3600) return "vor " + Math.round(s/60) + " Min."; if (s < 86400) return "vor " + Math.round(s/3600) + " Std."; return "vor " + Math.round(s/86400) + " Tagen"; };
-const time = (t) => { if (!t) return ""; const d = new Date(t.endsWith("Z") || t.includes("+") ? t : t.replace(" ", "T") + "Z"); return d.toLocaleString("de-CH", {day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); };
-const STATES = { running:["arbeitet","ok"], waking:["wacht auf","ok"], sleeping:["schläft","ok"], setup:["Einrichtung","warn"], low_compute:["Sparmodus","warn"], critical:["kritisch (Budget fast leer)","bad"], dead:["gestoppt (Budget leer)","bad"] };
-function pct(a, b) { return b ? Math.min(100, Math.round(a / b * 100)) : 0; }
-function bar(el, p) { el.style.width = p + "%"; el.style.background = p >= 90 ? "var(--bad)" : p >= 70 ? "var(--warn)" : "var(--ok)"; }
+var $ = function (id) { return document.getElementById(id); };
+var NS = "http://www.w3.org/2000/svg";
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+function money(n, signed) { n = Number(n || 0); var a = Math.abs(n); var s = a >= 1000 ? a.toLocaleString("de-CH", { maximumFractionDigits: 0 }) : a.toFixed(2); return (signed ? (n > 0.004 ? "+" : n < -0.004 ? "−" : "") : (n < 0 ? "−" : "")) + "$" + s; }
+function usd(c) { return money(Number(c || 0) / 100); }
+function parseT(t) { if (!t) return NaN; return Date.parse(/Z$|[+-]\\d\\d:?\\d\\d$/.test(t) ? t : t.replace(" ", "T") + "Z"); }
+function ago(t) { var s = (Date.now() - parseT(t)) / 1000; if (!isFinite(s)) return "nie"; if (s < 60) return "gerade eben"; if (s < 3600) return "vor " + Math.round(s / 60) + " Min."; if (s < 86400) return "vor " + Math.round(s / 3600) + " Std."; return "vor " + Math.round(s / 86400) + " Tagen"; }
+function dur(t) { var s = (Date.now() - parseT(t)) / 1000; if (!isFinite(s)) return "–"; var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? d + "T " + h + "h" : h ? h + "h " + m + "m" : m + " Min."; }
+function time(t) { var d = new Date(parseT(t)); return isNaN(d) ? "" : d.toLocaleString("de-CH", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
+function el(tag, attrs) { var e = document.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; }
+var STATES = { running: ["Arbeitet", "live"], waking: ["Wacht auf", "live"], sleeping: ["Schläft", "live"], setup: ["Einrichtung", "warn"], low_compute: ["Sparmodus", "warn"], critical: ["Kritisch", "bad"], dead: ["Gestoppt", "bad"] };
+var last = null;
 
-async function load() {
-  let d;
-  try {
-    const r = await fetch("/api/data", { cache: "no-store" });
-    if (r.status === 401) { location.href = "/login"; return; }
-    d = await r.json();
-  } catch (e) { $("upd").textContent = "Verbindung verloren, versuche erneut …"; return; }
-  $("name").textContent = d.name;
-  document.title = d.name + " – Automaton";
-  $("sub").innerHTML = (d.wallet ? 'Wallet <a href="https://basescan.org/address/' + esc(d.wallet) + '" target="_blank" rel="noopener">' + esc(d.wallet.slice(0,6) + "…" + d.wallet.slice(-4)) + "</a>" : "") + (d.model ? " · Modell " + esc(d.model) : "");
-  $("upd").textContent = "Stand " + new Date(d.now).toLocaleTimeString("de-CH");
+function spark(d) {
+  var svg = $("spark"); svg.innerHTML = "";
+  var w = svg.clientWidth || 400, h = 70; svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+  var cum = 0, pts = d.history.map(function (x) { cum += x.earnedUsdc - x.costCents / 100; return cum; });
+  var min = Math.min.apply(null, pts.concat([0])), max = Math.max.apply(null, pts.concat([0])); if (max - min < 0.01) { max += 1; }
+  var X = function (i) { return i / (pts.length - 1) * w; }, Y = function (v) { return h - 6 - (v - min) / (max - min) * (h - 14); };
+  var line = pts.map(function (v, i) { return (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1); }).join(" ");
+  var defs = el("defs", {}); var g = el("linearGradient", { id: "sg", x1: 0, y1: 0, x2: 0, y2: 1 });
+  var col = cum >= 0 ? "#c6ff3d" : "#ff6b57";
+  g.appendChild(el("stop", { offset: "0", "stop-color": col, "stop-opacity": ".28" })); g.appendChild(el("stop", { offset: "1", "stop-color": col, "stop-opacity": "0" }));
+  defs.appendChild(g); svg.appendChild(defs);
+  svg.appendChild(el("path", { d: line + " L" + w + " " + h + " L0 " + h + " Z", fill: "url(#sg)" }));
+  svg.appendChild(el("path", { d: line, fill: "none", stroke: col, "stroke-width": 2, "vector-effect": "non-scaling-stroke" }));
+}
 
-  if (d.service !== "active") { $("state").innerHTML = '<span class="bad">aus</span>'; $("statehint").textContent = "Dienst läuft nicht (" + d.service + ")"; }
-  else { const s = STATES[d.state] || [d.state || "unbekannt", "warn"]; $("state").innerHTML = '<span class="' + s[1] + '">' + esc(s[0]) + "</span>"; $("statehint").textContent = "Letzte Aktivität " + ago(d.lastTurnAt); }
+function chart(d) {
+  var box = $("chart"), svg = $("chartsvg"); svg.innerHTML = "";
+  var w = box.clientWidth || 600, h = window.innerWidth < 560 ? 200 : 260, padL = 44, padB = 24, padT = 8;
+  svg.setAttribute("viewBox", "0 0 " + w + " " + h); svg.setAttribute("height", h);
+  var H = d.history, n = H.length;
+  var max = 0; H.forEach(function (x) { max = Math.max(max, x.costCents / 100, x.earnedUsdc); }); if (max <= 0) max = 1;
+  var step = Math.pow(10, Math.floor(Math.log10(max))); var nice = [1, 2, 2.5, 5, 10].map(function (k) { return k * step; }).find(function (v) { return v * 4 >= max; }) || step * 10; var top = nice * 4;
+  var iw = w - padL - 4, ih = h - padB - padT, slot = iw / n, bw = Math.max(2, Math.min(10, (slot - 6) / 2));
+  var Y = function (v) { return padT + ih - v / top * ih; };
+  for (var i = 0; i <= 4; i++) { var v = nice * i, y = Y(v);
+    svg.appendChild(el("line", { x1: padL, x2: w, y1: y, y2: y, stroke: i ? "#1f2329" : "#2a2f37", "stroke-width": 1 }));
+    var t = el("text", { x: padL - 8, y: y + 4, "text-anchor": "end", fill: "#5d646e", "font-size": 11, "font-family": "Inter,sans-serif" }); t.textContent = "$" + (v >= 10 ? v.toFixed(0) : v.toFixed(v % 1 ? 2 : 0)); svg.appendChild(t); }
+  function bar(x, v, color) { if (v <= 0) return; var y = Y(v), hh = padT + ih - y; var r = Math.min(4, bw / 2, hh);
+    svg.appendChild(el("path", { d: "M" + x + " " + (padT + ih) + " V" + (y + r) + " Q" + x + " " + y + " " + (x + r) + " " + y + " H" + (x + bw - r) + " Q" + (x + bw) + " " + y + " " + (x + bw) + " " + (y + r) + " V" + (padT + ih) + " Z", fill: color })); }
+  H.forEach(function (x, i) { var cx = padL + slot * i + slot / 2; bar(cx - bw - 1, x.earnedUsdc, "#c6ff3d"); bar(cx + 1, x.costCents / 100, "#ff6b57");
+    var every = w < 600 ? 7 : 5; if (i % every === 0 || (i === n - 1 && (n - 1) % every >= every / 2 + 1)) { var t = el("text", { x: cx, y: h - 6, "text-anchor": "middle", fill: "#5d646e", "font-size": 11, "font-family": "Inter,sans-serif" }); t.textContent = x.d.slice(8, 10) + "." + x.d.slice(5, 7); svg.appendChild(t); } });
+  var hl = el("rect", { x: 0, y: padT, width: slot, height: ih, fill: "rgba(255,255,255,.04)", rx: 6, opacity: 0 }); svg.insertBefore(hl, svg.firstChild);
+  var tip = $("tip");
+  function show(ev) { var r = svg.getBoundingClientRect(); var px = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left; var i = Math.floor((px - padL) / slot); if (i < 0 || i >= n) { hide(); return; }
+    var x = H[i]; hl.setAttribute("x", padL + slot * i); hl.setAttribute("opacity", 1);
+    tip.innerHTML = '<div class="dim">' + x.d.slice(8, 10) + "." + x.d.slice(5, 7) + "." + x.d.slice(0, 4) + '</div><div><i class="sw" style="background:var(--lime)"></i>Umsatz <b>' + money(x.earnedUsdc) + '</b></div><div><i class="sw" style="background:var(--coral)"></i>KI-Kosten <b>' + usd(x.costCents) + "</b></div><div class=\\"dim\\">" + x.turns + " Denkschritte</div>";
+    tip.style.left = Math.max(70, Math.min(r.width - 70, padL + slot * i + slot / 2)) + "px"; tip.style.top = padT + 10 + "px"; tip.style.opacity = 1; }
+  function hide() { tip.style.opacity = 0; hl.setAttribute("opacity", 0); }
+  svg.onmousemove = show; svg.ontouchstart = show; svg.ontouchmove = show; svg.onmouseleave = hide;
+  $("table").innerHTML = "<table><tr><th>Tag</th><th>Umsatz</th><th>KI-Kosten</th><th>Schritte</th></tr>" + H.slice().reverse().map(function (x) { return "<tr><td>" + x.d.slice(8, 10) + "." + x.d.slice(5, 7) + ".</td><td>" + money(x.earnedUsdc) + "</td><td>" + usd(x.costCents) + "</td><td>" + x.turns + "</td></tr>"; }).join("") + "</table>";
+}
 
-  const n = d.agents.main + d.agents.childrenActive;
-  $("agents").textContent = n;
-  $("agentshint").textContent = "Haupt-Agent " + (d.agents.main ? "läuft" : "aus") + " · Kinder: " + d.agents.childrenActive + " aktiv" + (d.agents.childrenTotal ? " von " + d.agents.childrenTotal : "");
+function ring(label, used, limit, sub) {
+  var p = limit ? Math.min(1, used / limit) : 0, r = 38, c = 2 * Math.PI * r;
+  var col = p >= .9 ? "#ff5d5d" : p >= .7 ? "#ffb547" : "#c6ff3d";
+  return '<div class="ring"><svg width="96" height="96" viewBox="0 0 96 96"><circle cx="48" cy="48" r="' + r + '" fill="none" stroke="#1f2329" stroke-width="8"/>' +
+    '<circle cx="48" cy="48" r="' + r + '" fill="none" stroke="' + col + '" stroke-width="8" stroke-linecap="round" stroke-dasharray="' + (c * p).toFixed(1) + " " + c.toFixed(1) + '" transform="rotate(-90 48 48)"/>' +
+    '<text x="48" y="54" text-anchor="middle" fill="#f2f4f0" font-family="Space Grotesk,sans-serif" font-size="19" font-weight="600">' + Math.round(p * 100) + "%</text></svg>" +
+    '<div class="small" style="font-weight:600">' + label + '</div><div class="dim small">' + sub + "</div></div>";
+}
 
-  const sp = d.spend;
-  $("today").textContent = usd(sp.todayCents);
-  $("todayhint").textContent = sp.dailyLimitCents ? "von " + usd(sp.dailyLimitCents) + " Tageslimit (Tag nach UTC)" : "";
-  bar($("todaybar"), pct(sp.todayCents, sp.dailyLimitCents));
-  if (sp.budgetMonthly) {
-    $("totaltitle").textContent = "KI-Kosten diesen Monat";
-    $("total").textContent = usd(sp.monthCents);
-    $("totalhint").textContent = (sp.budgetCents ? "von " + usd(sp.budgetCents) + " Monatsbudget · " : "") + "insgesamt " + usd(sp.totalCents);
-    bar($("totalbar"), pct(sp.monthCents, sp.budgetCents));
-  } else {
-    $("total").textContent = usd(sp.totalCents);
-    $("totalhint").textContent = (sp.budgetCents ? "von " + usd(sp.budgetCents) + " Gesamtbudget · " : "") + "diesen Monat " + usd(sp.monthCents);
-    bar($("totalbar"), pct(sp.totalCents, sp.budgetCents));
-  }
+function render(d) {
+  last = d;
+  var on = d.service === "active";
+  $("name").textContent = d.name; document.title = d.name + " HQ";
+  $("avatar").className = "avatar" + (on ? " on" : "");
+  $("sub").innerHTML = "Autonomer KI-Agent" + (d.model ? " · " + esc(d.model) : "") + (d.wallet ? ' · <a href="https://basescan.org/address/' + esc(d.wallet) + '" target="_blank" rel="noopener">' + esc(d.wallet.slice(0, 6) + "…" + d.wallet.slice(-4)) + "</a>" : "");
+  var st = on ? (STATES[d.state] || [d.state || "Unbekannt", "warn"]) : ["Aus", "bad"];
+  $("livedot").className = "dot " + st[1]; $("livetxt").textContent = on ? "LIVE" : "OFFLINE";
+  $("upd").textContent = new Date(d.now).toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-  const c = d.chain || {};
-  $("usdc").textContent = fmtUsdc(c.usdc);
-  $("eth").textContent = c.error ? c.error : (c.eth == null ? "" : "ETH: " + Number(c.eth).toFixed(5) + " (für Gebühren)");
-  $("earned").textContent = fmtUsdc(c.earnedUsdc);
-  $("earnedhint").textContent = (c.scanDone ? "" : "wird noch eingelesen (" + Math.round((c.scanProgress || 0) * 100) + " %) · ") + (c.earnedCount || 0) + " Zahlungen von Kunden" + (c.fromYouUsdc ? " · von dir eingezahlt: " + fmtUsdc(c.fromYouUsdc) : "");
-  if (c.earnedUsdc != null) { const p = c.earnedUsdc - sp.totalCents / 100; $("pnl").innerHTML = '<span class="' + (p >= 0 ? "ok" : "bad") + '">' + (p >= 0 ? "+" : "−") + "$" + Math.abs(p).toFixed(2) + "</span>"; }
+  var sp = d.spend, c = d.chain || {};
+  var earned = c.earnedUsdc || 0, pnl = earned - sp.totalCents / 100;
+  $("pnl").textContent = money(pnl, true); $("pnl").className = "num big " + (pnl >= 0 ? "pos" : "neg");
+  $("pnlhint").textContent = money(earned) + " Umsatz − " + usd(sp.totalCents) + " KI-Kosten";
+  $("earned").textContent = money(earned);
+  $("earnedhint").innerHTML = "heute " + money(c.earnedTodayUsdc || 0) + " · " + (c.earnedCount || 0) + " Zahlungen" + (c.scanDone === false ? '<br><span class="dim">wird eingelesen … ' + Math.round((c.scanProgress || 0) * 100) + " %</span>" : "");
+  $("month").textContent = usd(sp.monthCents);
+  var mLimit = sp.budgetMonthly ? sp.budgetCents : null;
+  $("monthhint").textContent = mLimit ? "von " + usd(mLimit) + " Monatsbudget" : (sp.budgetCents ? "gesamt " + usd(sp.totalCents) + " von " + usd(sp.budgetCents) : "");
+  var mp = mLimit ? sp.monthCents / mLimit : sp.budgetCents ? sp.totalCents / sp.budgetCents : 0;
+  $("monthbar").style.width = Math.min(100, mp * 100) + "%"; $("monthbar").style.background = mp >= .9 ? "var(--red)" : mp >= .7 ? "var(--amber)" : "var(--lime)";
+  $("usdc").textContent = c.usdc == null ? "–" : money(c.usdc);
+  $("eth").textContent = c.error ? c.error : c.eth == null ? "" : "USDC · " + Number(c.eth).toFixed(5) + " ETH für Gebühren" + (c.fromYouUsdc ? " · von dir eingezahlt " + money(c.fromYouUsdc) : "");
 
-  $("turns").innerHTML = d.turns.length ? d.turns.map((t) =>
-    '<div class="turn"><div class="muted">' + esc(time(t.at)) + (t.source ? " · ausgelöst durch " + esc(t.source) : "") + (t.costCents ? " · " + usd(t.costCents) : "") + "</div>" +
-    (t.input ? '<div class="muted">Eingabe: ' + esc(t.input) + "</div>" : "") +
-    (t.thinking ? '<div class="think" style="color:var(--text)">' + esc(t.thinking) + "</div>" : "") +
-    t.tools.map((x) => '<span class="tool' + (x.error ? " err" : "") + '" title="' + esc(x.error || x.args) + '">' + (x.error ? "✗ " : "▸ ") + esc(x.name) + " " + esc(x.args) + "</span>").join("") +
-    "</div>").join("") : "Noch keine Einträge.";
+  $("state").innerHTML = '<span class="' + (st[1] === "live" ? "pos" : st[1] === "bad" ? "neg" : "") + '">' + esc(st[0]) + "</span>";
+  $("statehint").textContent = on ? (sp.dailyLimitCents && sp.todayCents >= sp.dailyLimitCents ? "Tageslimit erreicht · pausiert bis morgen" : "letzter Schritt " + ago(d.lastTurnAt)) : "Dienst: " + d.service;
+  $("agents").textContent = d.agents.main + d.agents.childrenActive;
+  $("agentshint").textContent = d.agents.childrenTotal ? d.agents.childrenActive + " Kinder aktiv" : "1 CEO · keine Kinder";
+  $("uptime").textContent = on && d.since ? dur(d.since) : "–";
+  $("uptimehint").textContent = on && d.since ? "seit " + time(d.since) : "";
+  $("acts").textContent = d.today.turns;
+  $("actshint").textContent = "Denkschritte · " + d.today.tools + " Aktionen";
+  var last7 = d.history.slice(-7).reduce(function (a, x) { return a + x.costCents; }, 0) / 7;
+  var left = (mLimit || sp.budgetCents || 0) - (mLimit ? sp.monthCents : sp.totalCents);
+  if (!(mLimit || sp.budgetCents)) { $("runway").textContent = "–"; $("runwayhint").textContent = ""; }
+  else if (last7 < 1) { $("runway").textContent = "∞"; $("runwayhint").textContent = usd(left) + " übrig"; }
+  else { var days = Math.max(0, left / last7); $("runway").textContent = (days > 99 ? "99+" : days.toFixed(days < 10 ? 1 : 0)) + " Tage"; $("runwayhint").textContent = usd(left) + " übrig · Ø " + usd(last7) + "/Tag"; }
 
-  $("errcard").hidden = !d.errors.length;
-  $("errors").innerHTML = d.errors.map((e) => '<div><span class="muted">' + esc(time(e.at)) + "</span> <b>" + esc(e.name) + "</b>: " + esc(e.error) + "</div>").join("");
-  $("kidcard").hidden = !d.agents.childrenTotal;
-  $("kids").innerHTML = d.agents.children.map((k) => "<div><b>" + esc(k.name) + "</b> · " + esc(k.status) + ' <span class="muted">' + esc(time(k.createdAt)) + "</span></div>").join("");
-  const inc = c.recentIncoming || [];
+  spark(d); chart(d);
+  $("rings").innerHTML = ring("Heute", sp.todayCents, sp.dailyLimitCents, usd(sp.todayCents) + " / " + (sp.dailyLimitCents ? usd(sp.dailyLimitCents) : "–")) +
+    ring(mLimit ? "Monat" : "Gesamt", mLimit ? sp.monthCents : sp.totalCents, mLimit || sp.budgetCents, usd(mLimit ? sp.monthCents : sp.totalCents) + " / " + ((mLimit || sp.budgetCents) ? usd(mLimit || sp.budgetCents) : "–"));
+  if (d.models.length) { var mx = d.models[0].costCents || 1;
+    $("models").innerHTML = d.models.map(function (m) { return '<div class="row"><span class="chip">' + esc(m.model) + '</span><span class="num">' + usd(m.costCents) + ' <span class="dim small">· ' + m.calls + "×</span></span><div class=\\"track\\"><i style=\\"width:" + Math.max(2, m.costCents / mx * 100) + '%"></i></div></div>'; }).join(""); }
+
+  $("feedcount").textContent = d.turns.length + " letzte Schritte";
+  var openT = {}; Array.prototype.forEach.call(document.querySelectorAll("#feed details[open]"), function (x) { openT[x.getAttribute("data-t")] = 1; });
+  $("feed").innerHTML = d.turns.length ? d.turns.map(function (t, i) {
+    var acts = t.actions.map(function (x) {
+      return '<div class="act' + (x.error ? " bad" : "") + '"><span class="ico">' + esc(x.error ? "✕" : x.icon) + "</span><div>" + esc(x.text) + (x.error ? ' <span class="why">· ' + esc(x.error) + "</span>" : "") +
+        (x.detail ? '<div class="det">' + esc(x.detail) + "</div>" : "") + "</div></div>"; }).join("");
+    if (!acts && !t.thinking) acts = '<div class="act"><span class="ico">◌</span><div>Kurz nachgedacht</div></div>';
+    return '<div class="ev' + (i ? "" : " first") + '"><div class="meta">' + esc(time(t.at)) + " · " + esc(ago(t.at)) + (t.source ? " · " + esc(t.source) : "") + (t.costCents ? " · " + usd(t.costCents) : "") + "</div>" +
+      (t.message ? '<div class="msg">Deine Nachricht: ' + esc(t.message) + "</div>" : "") + acts +
+      (t.thinking ? '<details class="th" data-t="' + esc(t.at) + '"' + (openT[t.at] ? " open" : "") + '><summary>Gedanke des Agenten (Originaltext)</summary><div class="txt">' + esc(t.thinking) + "</div></details>" : "") + "</div>";
+  }).join("") : '<div class="dim small">Noch keine Aktivität.</div>';
+
+  var team = '<div class="m"><div class="mini' + (on ? "" : " off") + '">' + esc(d.name.charAt(0)) + '</div><div style="flex:1"><b>' + esc(d.name) + '</b> <span class="chip">CEO</span><div class="dim small">Haupt-Agent · ' + esc(st[0]) + "</div></div></div>";
+  team += d.agents.children.map(function (k) { var dead = /dead|failed|cleaned|stopped|unknown/.test(k.status); return '<div class="m"><div class="mini' + (dead ? " off" : "") + '">' + esc(k.name.charAt(0)) + '</div><div style="flex:1"><b>' + esc(k.name) + '</b><div class="dim small">' + esc(k.status) + " · seit " + esc(time(k.createdAt)) + "</div></div></div>"; }).join("");
+  if (!d.agents.childrenTotal) team += '<div class="dim small" style="padding-top:8px">Kind-Agenten sind ausgeschaltet.</div>';
+  $("team").innerHTML = team;
+  var inc = c.recentIncoming || [];
   $("incard").hidden = !inc.length;
-  $("incoming").innerHTML = inc.map((x) => '<div><b class="ok">+' + fmtUsdc(x.usdc) + '</b> von ' + esc(x.from.slice(0,6) + "…" + x.from.slice(-4)) + ' · <a href="https://basescan.org/tx/' + esc(x.tx) + '" target="_blank" rel="noopener">ansehen</a></div>').join("");
+  $("incoming").innerHTML = inc.map(function (x) { return '<div><b class="pos num">+' + money(x.usdc) + '</b> <span class="dim">von ' + esc(x.from.slice(0, 6) + "…" + x.from.slice(-4)) + '</span> · <a href="https://basescan.org/tx/' + esc(x.tx) + '" target="_blank" rel="noopener">Beleg</a></div>'; }).join("");
+  $("errcard").hidden = !d.errors.length;
+  $("errors").innerHTML = d.errors.map(function (e) { return '<div><span class="dim">' + esc(time(e.at)) + "</span> " + esc(e.name) + ' <span style="color:#ffb0a6">· ' + esc(e.why) + '</span><div class="dim" style="margin-top:3px;font:11px var(--mono)">' + esc(e.error) + "</div></div>"; }).join("");
   $("soul").textContent = d.soul || "(noch leer)";
+}
+
+var rt; window.addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { if (last) { spark(last); chart(last); } }, 150); });
+async function load() {
+  try {
+    var r = await fetch("/api/data", { cache: "no-store" });
+    if (r.status === 401) { location.href = "/login"; return; }
+    render(await r.json());
+  } catch (e) { $("livedot").className = "dot warn"; $("livetxt").textContent = "KEINE VERBINDUNG"; }
 }
 load(); setInterval(load, 30000);
 </script></body></html>`;
