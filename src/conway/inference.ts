@@ -387,6 +387,12 @@ export function transformMessagesForAnthropic(
         last.content = last.content + "\n" + msg.content;
         continue;
       }
+      if (last && last.role === "user" && Array.isArray(last.content)) {
+        if (msg.content) {
+          (last.content as Array<Record<string, unknown>>).push({ type: "text", text: msg.content });
+        }
+        continue;
+      }
       transformed.push({
         role: "user",
         content: msg.content,
@@ -439,6 +445,10 @@ export function transformMessagesForAnthropic(
         (last.content as Array<Record<string, unknown>>).push(toolResultBlock);
         continue;
       }
+      if (last && last.role === "user" && typeof last.content === "string") {
+        last.content = [{ type: "text", text: last.content }, toolResultBlock];
+        continue;
+      }
 
       transformed.push({
         role: "user",
@@ -446,6 +456,8 @@ export function transformMessagesForAnthropic(
       });
     }
   }
+
+  repairToolPairs(transformed);
 
   // The conversation must start and end with a user turn: current Claude
   // models reject a trailing assistant message (prefill), and a request
@@ -461,6 +473,63 @@ export function transformMessagesForAnthropic(
     system: systemParts.length > 0 ? systemParts.join("\n\n") : undefined,
     messages: transformed,
   };
+}
+
+/**
+ * Make tool_use / tool_result pairing valid for the Anthropic API:
+ * every tool_use needs a tool_result in the next user message, and a
+ * tool_result must answer a tool_use in the assistant message just before.
+ * The agent rebuilds its context from stored turns, so either side can be
+ * missing (trimmed history, interrupted turn).
+ */
+function repairToolPairs(messages: Array<Record<string, unknown>>): void {
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    const prev = messages[i - 1];
+
+    // Orphan tool_results: keep the information as text.
+    if (msg.role === "user" && Array.isArray(msg.content)) {
+      const expected = new Set<string>();
+      if (prev && prev.role === "assistant" && Array.isArray(prev.content)) {
+        for (const b of prev.content as Array<Record<string, unknown>>) {
+          if (b.type === "tool_use") expected.add(String(b.id));
+        }
+      }
+      msg.content = (msg.content as Array<Record<string, unknown>>).map((b) =>
+        b.type === "tool_result" && !expected.has(String(b.tool_use_id))
+          ? { type: "text", text: `[earlier tool result] ${typeof b.content === "string" ? b.content : JSON.stringify(b.content)}` }
+          : b,
+      );
+    }
+
+    // Missing tool_results: add a placeholder right after the tool_use.
+    if (msg.role === "assistant" && Array.isArray(msg.content)) {
+      const ids = (msg.content as Array<Record<string, unknown>>)
+        .filter((b) => b.type === "tool_use")
+        .map((b) => String(b.id));
+      if (ids.length === 0) continue;
+
+      let next = messages[i + 1];
+      if (!next || next.role !== "user") {
+        next = { role: "user", content: [] };
+        messages.splice(i + 1, 0, next);
+      }
+      if (typeof next.content === "string") {
+        next.content = next.content ? [{ type: "text", text: next.content }] : [];
+      }
+      const blocks = next.content as Array<Record<string, unknown>>;
+      const answered = new Set(
+        blocks.filter((b) => b.type === "tool_result").map((b) => String(b.tool_use_id)),
+      );
+      const missing = ids
+        .filter((id) => !answered.has(id))
+        .map((id) => ({ type: "tool_result", tool_use_id: id, content: "(no result recorded)" }));
+      // tool_result blocks must come first in the user message.
+      const results = [...blocks.filter((b) => b.type === "tool_result"), ...missing];
+      const others = blocks.filter((b) => b.type !== "tool_result");
+      next.content = [...results, ...others];
+    }
+  }
 }
 
 function parseToolArguments(raw: string): Record<string, unknown> {

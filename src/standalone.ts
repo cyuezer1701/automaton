@@ -60,24 +60,37 @@ export class StandaloneDisabledError extends Error {
   }
 }
 
-/** Total inference spend recorded so far, in cents. */
-export function getTotalInferenceSpendCents(db: BetterSqlite3.Database): number {
+/** Start of the current calendar month (UTC) in SQLite datetime format. */
+export function currentMonthStart(now: Date = new Date()): string {
+  const y = now.getUTCFullYear();
+  const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+  return `${y}-${m}-01 00:00:00`;
+}
+
+/** Inference spend recorded so far (optionally since a SQLite datetime), in cents. */
+export function getTotalInferenceSpendCents(db: BetterSqlite3.Database, since?: string): number {
   try {
-    const row = db
-      .prepare("SELECT COALESCE(SUM(cost_cents), 0) AS total FROM inference_costs")
-      .get() as { total: number } | undefined;
+    const row = (since
+      ? db
+          .prepare("SELECT COALESCE(SUM(cost_cents), 0) AS total FROM inference_costs WHERE created_at >= ?")
+          .get(since)
+      : db.prepare("SELECT COALESCE(SUM(cost_cents), 0) AS total FROM inference_costs").get()) as
+      | { total: number }
+      | undefined;
     return row?.total ?? 0;
   } catch {
     return 0;
   }
 }
 
-/** Remaining budget in cents. Never negative. */
+/** Remaining budget in cents (this month's when monthly). Never negative. */
 export function getRemainingBudgetCents(
   db: BetterSqlite3.Database,
   budgetCents: number,
+  monthly = false,
 ): number {
-  return Math.max(0, budgetCents - getTotalInferenceSpendCents(db));
+  const spent = getTotalInferenceSpendCents(db, monthly ? currentMonthStart() : undefined);
+  return Math.max(0, budgetCents - spent);
 }
 
 /**
@@ -87,9 +100,10 @@ export function createStandaloneClient(params: {
   local: ConwayClient;
   db: BetterSqlite3.Database;
   budgetCents: number;
+  monthly?: boolean;
   publicHost?: string;
 }): ConwayClient {
-  const { local, db, budgetCents, publicHost } = params;
+  const { local, db, budgetCents, monthly = false, publicHost } = params;
   const disabled = (feature: string) => async (): Promise<never> => {
     throw new StandaloneDisabledError(feature);
   };
@@ -106,7 +120,7 @@ export function createStandaloneClient(params: {
     createSandbox: disabled("create_sandbox"),
     deleteSandbox: disabled("delete_sandbox"),
     listSandboxes: async () => [],
-    getCreditsBalance: async () => getRemainingBudgetCents(db, budgetCents),
+    getCreditsBalance: async () => getRemainingBudgetCents(db, budgetCents, monthly),
     getCreditsPricing: async () => [],
     transferCredits: disabled("transfer_credits"),
     registerAutomaton: disabled("Conway registration"),

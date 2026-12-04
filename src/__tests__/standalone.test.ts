@@ -217,3 +217,82 @@ describe("Standalone with a Claude key", () => {
     expect(endsWithAssistant.messages[2].role).toBe("user");
   });
 });
+
+describe("Anthropic tool_use / tool_result pairing", () => {
+  const assistantWithTools = {
+    role: "assistant" as const,
+    content: "Checking.",
+    tool_calls: [
+      { id: "t1", type: "function" as const, function: { name: "exec", arguments: "{}" } },
+      { id: "t2", type: "function" as const, function: { name: "exec", arguments: "{}" } },
+    ],
+  };
+
+  it("router + client produce tool_result blocks right after tool_use", async () => {
+    const { transformMessagesForAnthropic } = await import("../conway/inference.js");
+    const { InferenceRouter } = await import("../inference/router.js");
+    const router = new InferenceRouter({} as any, {} as any, {} as any);
+    const routed = router.transformMessagesForProvider(
+      [
+        { role: "system", content: "sys" },
+        { role: "user", content: "wake up" },
+        assistantWithTools,
+        { role: "tool", content: "r1", tool_call_id: "t1" },
+        { role: "tool", content: "r2", tool_call_id: "t2" },
+        { role: "user", content: "next input" },
+      ],
+      "anthropic",
+    );
+    const { messages } = transformMessagesForAnthropic(routed);
+    expect(messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+    const blocks = messages[2].content as Array<Record<string, unknown>>;
+    expect(blocks.slice(0, 2).map((b) => [b.type, b.tool_use_id])).toEqual([
+      ["tool_result", "t1"],
+      ["tool_result", "t2"],
+    ]);
+    expect(blocks[2]).toEqual({ type: "text", text: "next input" });
+  });
+
+  it("adds placeholders for missing results and turns orphan results into text", async () => {
+    const { transformMessagesForAnthropic } = await import("../conway/inference.js");
+    const missing = transformMessagesForAnthropic([
+      { role: "user", content: "go" },
+      assistantWithTools,
+      { role: "tool", content: "r1", tool_call_id: "t1" },
+    ]);
+    const blocks = missing.messages[2].content as Array<Record<string, unknown>>;
+    expect(blocks.map((b) => b.tool_use_id)).toEqual(["t1", "t2"]);
+
+    const orphan = transformMessagesForAnthropic([
+      { role: "tool", content: "old", tool_call_id: "gone" },
+      { role: "user", content: "hi" },
+    ]);
+    const first = orphan.messages[0].content as Array<Record<string, unknown>>;
+    expect(first.some((b) => b.type === "tool_result")).toBe(false);
+    expect(JSON.stringify(first)).toContain("old");
+  });
+});
+
+describe("Monthly budget", () => {
+  let db: AutomatonDatabase;
+  beforeEach(() => {
+    db = createTestDb();
+  });
+  afterEach(() => {
+    db.close();
+  });
+
+  it("counts only this month's spend when monthly", async () => {
+    const { getRemainingBudgetCents, currentMonthStart } = await import("../standalone.js");
+    db.raw
+      .prepare(
+        `INSERT INTO inference_costs (id, session_id, model, provider, cost_cents, tier, task_type, created_at)
+         VALUES ('old', 's', 'm', 'anthropic', 900, 'normal', 'agent_turn', '2000-01-15 10:00:00')`,
+      )
+      .run();
+    recordSpend(db, 100);
+    expect(getRemainingBudgetCents(db.raw, 1000, false)).toBe(0);
+    expect(getRemainingBudgetCents(db.raw, 1000, true)).toBe(900);
+    expect(currentMonthStart(new Date("2026-12-04T11:00:00Z"))).toBe("2026-12-01 00:00:00");
+  });
+});

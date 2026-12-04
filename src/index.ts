@@ -142,6 +142,32 @@ Environment:
     process.exit(0);
   }
 
+  if (args.includes("--set-budget")) {
+    // automaton --set-budget <budgetUsd> [dailyUsd] [--total]
+    const i = args.indexOf("--set-budget");
+    const toCents = (v: string | undefined) => {
+      const n = Math.round(parseFloat(String(v ?? "").replace(",", ".")) * 100);
+      return Number.isFinite(n) && n > 0 ? n : undefined;
+    };
+    const budgetCents = toCents(args[i + 1]);
+    const dailyCents = args[i + 2] && !args[i + 2].startsWith("--") ? toCents(args[i + 2]) : undefined;
+    const cfg = loadConfig();
+    if (!cfg || !budgetCents) {
+      logger.error("Usage: automaton --set-budget <budgetUsd> [dailyUsd] [--total]  (needs an existing setup)");
+      process.exit(1);
+    }
+    const { saveConfig } = await import("./config.js");
+    cfg.standaloneBudgetCents = budgetCents;
+    cfg.standaloneBudgetMonthly = !args.includes("--total");
+    if (dailyCents && cfg.treasuryPolicy) cfg.treasuryPolicy.maxInferenceDailyCents = dailyCents;
+    saveConfig(cfg);
+    logger.info(
+      `Budget set: $${(budgetCents / 100).toFixed(2)} ${cfg.standaloneBudgetMonthly ? "per month" : "total"}` +
+        (dailyCents ? `, max $${(dailyCents / 100).toFixed(2)} per day` : ""),
+    );
+    process.exit(0);
+  }
+
   if (args.includes("--pick-model")) {
     const { runModelPicker } = await import("./setup/model-picker.js");
     await runModelPicker();
@@ -233,7 +259,7 @@ async function run(): Promise<void> {
       process.exit(1);
     }
     logger.info(
-      `[${new Date().toISOString()}] Standalone mode: no Conway Cloud. Budget $${(config.standaloneBudgetCents / 100).toFixed(2)}.`,
+      `[${new Date().toISOString()}] Standalone mode: no Conway Cloud. Budget $${(config.standaloneBudgetCents / 100).toFixed(2)}${config.standaloneBudgetMonthly ? " per month" : " total"}.`,
     );
   }
   const apiKey = config.conwayApiKey || loadApiKeyFromConfig() || "";
@@ -284,6 +310,7 @@ async function run(): Promise<void> {
         local: createConwayClient({ apiUrl: config.conwayApiUrl, apiKey, sandboxId: "" }),
         db: db.raw,
         budgetCents: config.standaloneBudgetCents!,
+        monthly: config.standaloneBudgetMonthly === true,
         publicHost: config.publicHost,
       })
     : createConwayClient({
@@ -388,7 +415,11 @@ async function run(): Promise<void> {
   // The agent decides larger topups itself via the topup_credits tool.
   // Standalone mode: skipped, USDC is never converted to Conway credits.
   if (standalone) {
-    const remaining = getRemainingBudgetCents(db.raw, config.standaloneBudgetCents!);
+    const remaining = getRemainingBudgetCents(
+      db.raw,
+      config.standaloneBudgetCents!,
+      config.standaloneBudgetMonthly === true,
+    );
     logger.info(`[${new Date().toISOString()}] Remaining budget: $${(remaining / 100).toFixed(2)}`);
   } else try {
     let bootstrapTimer: ReturnType<typeof setTimeout>;

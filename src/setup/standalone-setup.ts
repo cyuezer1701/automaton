@@ -39,6 +39,8 @@ export interface StandaloneSettings {
   anthropicApiKey?: string;
   ollamaBaseUrl?: string;
   budgetCents: number;
+  /** true: budgetCents renews every calendar month. */
+  budgetMonthly?: boolean;
   maxInferenceDailyCents?: number;
   publicHost?: string;
 }
@@ -85,6 +87,7 @@ export function validateStandaloneSettings(raw: unknown): StandaloneSettings {
     anthropicApiKey,
     ollamaBaseUrl,
     budgetCents,
+    budgetMonthly: s.budgetMonthly === true,
     maxInferenceDailyCents,
     publicHost: str("publicHost") || undefined,
   };
@@ -137,6 +140,7 @@ export async function runStandaloneSetup(settingsPath: string): Promise<{ wallet
         }
       : {}),
   });
+  if (settings.budgetMonthly) config.standaloneBudgetMonthly = true;
   saveConfig(config);
   writeDefaultHeartbeatConfig();
 

@@ -455,16 +455,12 @@ describe("InferenceRouter", () => {
       ];
       const result = router.transformMessagesForProvider(messages, "anthropic");
 
-      // The two tool messages should be merged into one user message
-      const userMessages = result.filter((m) => m.role === "user");
-      // Original user + merged tool results = 2 user messages
-      expect(userMessages.length).toBe(2);
-
-      // The merged tool result message should contain both results
-      const lastUser = result[result.length - 1];
-      expect(lastUser.role).toBe("user");
-      expect(lastUser.content).toContain("result1");
-      expect(lastUser.content).toContain("result2");
+      // Tool messages are kept as-is; the Anthropic client turns them into
+      // tool_result blocks right after the matching tool_use blocks.
+      const toolMessages = result.filter((m) => m.role === "tool");
+      expect(toolMessages.map((m) => m.tool_call_id)).toEqual(["tc1", "tc2"]);
+      const assistant = result.find((m) => m.role === "assistant");
+      expect(assistant?.tool_calls?.length).toBe(2);
     });
 
     it("Anthropic: alternating user/assistant maintained", () => {

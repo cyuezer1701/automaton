@@ -263,22 +263,10 @@ export class InferenceRouter {
         continue;
       }
 
-      // Tool messages become user messages with tool_result content
+      // Tool messages stay as they are: the Anthropic client turns them into
+      // tool_result blocks that must directly follow the matching tool_use.
       if (msg.role === "tool") {
-        const last = result[result.length - 1];
-        // If previous message was also a tool (now a user), merge into it
-        if (last && last.role === "user" && (last as any)._toolResultMerged) {
-          // Append to the merged content
-          last.content = last.content + "\n[tool_result:" + (msg.tool_call_id || "unknown") + "] " + msg.content;
-          continue;
-        }
-        // Otherwise create a new user message
-        const userMsg: ChatMessage & { _toolResultMerged?: boolean } = {
-          role: "user",
-          content: "[tool_result:" + (msg.tool_call_id || "unknown") + "] " + msg.content,
-          _toolResultMerged: true,
-        };
-        result.push(userMsg);
+        result.push({ ...msg });
         continue;
       }
 

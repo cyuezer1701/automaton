@@ -77,8 +77,10 @@ export interface AutomatonConfig {
   chainType?: ChainType;
   /** Run without Conway Cloud (local machine + own inference key). */
   standalone?: boolean;
-  /** Standalone mode: total inference budget in cents. The agent stops when it is used up. */
+  /** Standalone mode: inference budget in cents. The agent stops when it is used up. */
   standaloneBudgetCents?: number;
+  /** Standalone mode: the budget renews every calendar month (UTC) instead of being a one-time total. */
+  standaloneBudgetMonthly?: boolean;
   /** Standalone mode: public IP or hostname used for exposed ports. */
   publicHost?: string;
 }

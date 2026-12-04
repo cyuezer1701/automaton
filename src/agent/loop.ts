@@ -435,7 +435,12 @@ export async function runAgentLoop(
 
       // Standalone mode: the budget is a hard stop. No topups, no grace period.
       if (standalone && financial.creditsCents <= 0) {
-        log(config, "[BUDGET] Standalone budget used up. Stopping. Raise standaloneBudgetCents to continue.");
+        log(
+          config,
+          config.standaloneBudgetMonthly
+            ? "[BUDGET] This month's budget is used up. Pausing until next month."
+            : "[BUDGET] Standalone budget used up. Stopping. Raise the budget with --set-budget to continue.",
+        );
         db.setAgentState("dead");
         onStateChange?.("dead");
         running = false;

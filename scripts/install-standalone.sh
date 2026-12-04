@@ -50,8 +50,8 @@ while :; do
 done
 echo "Provider: $PROVIDER"
 
-ask "Total AI budget in dollars [30]: "; BUDGET=${REPLY:-30}
-ask "Max AI spend per day in dollars [5]: "; DAILY=${REPLY:-5}
+ask "Monthly AI budget in dollars [100]: "; BUDGET=${REPLY:-100}
+ask "Max AI spend per day in dollars [3]: "; DAILY=${REPLY:-3}
 
 say "Installing Node.js and git (if needed)..."
 NODE_MAJOR=$(node -e 'process.stdout.write(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)
@@ -84,8 +84,9 @@ const s = {
   name: e.NAME,
   creatorAddress: e.CREATOR,
   [e.PROVIDER === "anthropic" ? "anthropicApiKey" : "openaiApiKey"]: e.AI_KEY,
-  budgetCents: toCents(e.BUDGET, 3000),
-  maxInferenceDailyCents: toCents(e.DAILY, 500),
+  budgetCents: toCents(e.BUDGET, 10000),
+  budgetMonthly: true,
+  maxInferenceDailyCents: toCents(e.DAILY, 300),
   genesisPrompt: require("fs").readFileSync("scripts/genesis-prompt.txt", "utf8").trim(),
 };
 if (e.PUBLIC_IP) s.publicHost = e.PUBLIC_IP;
@@ -112,15 +113,7 @@ RestartSec=60
 WantedBy=multi-user.target
 EOF
 
-cat > /usr/local/bin/automaton-status <<'EOF'
-#!/bin/sh
-cd /opt/automaton && HOME=/root node dist/index.js --status 2>&1 | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const l of d.split("\n")){try{console.log(JSON.parse(l).message)}catch{if(l)console.log(l)}}})'
-echo
-systemctl --no-pager --lines=0 status automaton | head -3
-echo
-journalctl -u automaton -n 15 --no-pager -o cat
-EOF
-chmod 755 /usr/local/bin/automaton-status
+install -m 755 scripts/automaton-status.sh /usr/local/bin/automaton-status
 
 systemctl daemon-reload
 systemctl enable --now automaton
