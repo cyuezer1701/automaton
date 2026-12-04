@@ -114,6 +114,7 @@ WantedBy=multi-user.target
 EOF
 
 install -m 755 scripts/automaton-status.sh /usr/local/bin/automaton-status
+install -m 755 scripts/automaton-message.sh /usr/local/bin/automaton-message
 
 systemctl daemon-reload
 systemctl enable --now automaton

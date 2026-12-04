@@ -25,6 +25,7 @@ export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 pnpm install --frozen-lockfile
 pnpm build
 install -m 755 scripts/automaton-status.sh /usr/local/bin/automaton-status
+install -m 755 scripts/automaton-message.sh /usr/local/bin/automaton-message
 # Optional: MODEL=<modelId> sets the main model (e.g. claude-sonnet-5-5).
 if [ -n "$MODEL" ]; then
   HOME=/root node dist/index.js --set-model "$MODEL" 2>&1 | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const l of d.split("\n")){try{console.log(JSON.parse(l).message)}catch{if(l)console.log(l)}}})'

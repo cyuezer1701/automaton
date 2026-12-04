@@ -142,6 +142,30 @@ Environment:
     process.exit(0);
   }
 
+  if (args.includes("--message")) {
+    // automaton --message "<text>"   (creator -> agent, from the server console)
+    const text = args.slice(args.indexOf("--message") + 1).join(" ").trim();
+    const cfg = loadConfig();
+    if (!cfg || !text) {
+      logger.error('Usage: automaton --message "<text>"  (needs an existing setup)');
+      process.exit(1);
+    }
+    const { ulid } = await import("ulid");
+    const mdb = createDatabase(resolvePath(cfg.dbPath));
+    mdb.insertInboxMessage({
+      id: ulid(),
+      from: cfg.creatorAddress,
+      to: cfg.walletAddress,
+      content: `[From your creator, typed on the server console] ${text}`,
+      signedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    } as any);
+    insertWakeEvent(mdb.raw, "creator", "message from creator");
+    mdb.close();
+    logger.info("Message delivered. The agent reads it within about a minute.");
+    process.exit(0);
+  }
+
   if (args.includes("--set-model")) {
     // automaton --set-model <modelId>   (main model; low-compute/critical stay as they are)
     const modelId = args[args.indexOf("--set-model") + 1];
