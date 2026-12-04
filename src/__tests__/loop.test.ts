@@ -647,6 +647,31 @@ describe("Agent Loop", () => {
     expect(stateChanges[stateChanges.length - 1]).toBe("sleeping");
   });
 
+  it("different exec commands in a row are not treated as a loop", async () => {
+    function execCmd(uid: string, command: string): ReturnType<typeof toolCallResponse> {
+      const call = { id: `call_${uid}`, type: "function" as const, function: { name: "exec", arguments: JSON.stringify({ command }) } };
+      return {
+        id: `resp_${uid}`,
+        model: "mock-model",
+        message: { role: "assistant", content: "", tool_calls: [call] },
+        toolCalls: [call],
+        usage: { promptTokens: 100, completionTokens: 50, totalTokens: 150 },
+        finishReason: "tool_calls",
+      };
+    }
+    const inference = new MockInferenceClient([
+      execCmd("d1", "echo one"),
+      execCmd("d2", "echo two"),
+      execCmd("d3", "echo three"),
+      execCmd("d4", "echo four"),
+      noToolResponse("Done."),
+    ]);
+    const turns: AgentTurn[] = [];
+    await runAgentLoop({ identity, config, db, conway, inference, onTurnComplete: (turn) => turns.push(turn) });
+    expect(turns.find((t) => t.input?.includes("LOOP DETECTED"))).toBeUndefined();
+    expect(turns.find((t) => t.input?.includes("LOOP ENFORCEMENT"))).toBeUndefined();
+  });
+
   it("loop enforcement resets when agent changes behavior after warning", async () => {
     // 3 identical exec calls → warning → different tool → 3 more exec calls → warning (not enforcement)
     function execResponse(uid: string): ReturnType<typeof toolCallResponse> {
@@ -796,10 +821,11 @@ describe("Agent Loop", () => {
     );
     expect(maintenanceTurn).toBeUndefined();
 
+    // Reading three different files is normal work, not a repetition loop.
     const loopWarning = turns.find(
       (t) => t.input?.includes("LOOP DETECTED"),
     );
-    expect(loopWarning).toBeDefined();
+    expect(loopWarning).toBeUndefined();
   });
 
   it("sleeps early when delegated work is active and no self-assigned parent task remains", async () => {
