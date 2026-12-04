@@ -439,7 +439,10 @@ export async function runAgentLoop(
 
       // Check for unprocessed inbox messages using the state machine:
       // received → in_progress (claim) → processed (on success) or received/failed (on failure)
-      if (!pendingInput) {
+      // Claim inbox messages even when a wakeup prompt is pending, so a message
+      // that woke the agent is part of the very first turn (otherwise the agent
+      // can go straight back to sleep without ever reading it).
+      if (!pendingInput || pendingInput.source === "wakeup") {
         claimedMessages = claimInboxMessages(db.raw, 10);
         if (claimedMessages.length > 0) {
           const formatted = claimedMessages
@@ -452,7 +455,9 @@ export async function runAgentLoop(
               return `[Message from ${from.content}]: ${content.content}`;
             })
             .join("\n\n");
-          pendingInput = { content: formatted, source: "agent" };
+          pendingInput = pendingInput
+            ? { content: `${pendingInput.content}\n\nNew messages (read and act on these first):\n\n${formatted}`, source: pendingInput.source }
+            : { content: formatted, source: "agent" };
         }
       }
 
