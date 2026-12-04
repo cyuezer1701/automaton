@@ -19,7 +19,8 @@ import {
 import { detectEnvironment } from "./environment.js";
 import { generateSoulMd, installDefaultSkills } from "./defaults.js";
 import type { ChainType } from "../identity/chain.js";
-import { enableStandaloneProcess } from "../standalone.js";
+import { enableStandaloneProcess, standaloneModelStrategy } from "../standalone.js";
+import { DEFAULT_MODEL_STRATEGY_CONFIG } from "../inference/types.js";
 
 /** Safer defaults for standalone mode with a small budget (all in cents). */
 const STANDALONE_TREASURY_DEFAULTS = {
@@ -220,7 +221,7 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
     genesisPrompt,
     creatorAddress,
     registeredWithConway: !!apiKey,
-    sandboxId: env.sandboxId,
+    sandboxId: standalone ? "" : env.sandboxId,
     walletAddress,
     apiKey,
     openaiApiKey: openaiApiKey || undefined,
@@ -234,7 +235,18 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
           standaloneBudgetCents,
           publicHost,
           maxChildren: 0,
-          sandboxId: "",
+          ...(() => {
+            const models = standaloneModelStrategy({
+              openaiApiKey: openaiApiKey || undefined,
+              anthropicApiKey: anthropicApiKey || undefined,
+            });
+            return models
+              ? {
+                  inferenceModel: models.inferenceModel,
+                  modelStrategy: { ...DEFAULT_MODEL_STRATEGY_CONFIG, ...models },
+                }
+              : {};
+          })(),
         }
       : {}),
   });

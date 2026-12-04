@@ -157,3 +157,63 @@ describe("Standalone settings validation", () => {
     expect(() => validateStandaloneSettings({ ...base, budgetCents: 0 })).toThrow(/budgetCents/);
   });
 });
+
+describe("Standalone with a Claude key", () => {
+  let db: AutomatonDatabase;
+  beforeEach(() => {
+    db = createTestDb();
+  });
+  afterEach(() => {
+    db.close();
+  });
+
+  it("routes to Claude models when only an Anthropic key is set", async () => {
+    const { ModelRegistry } = await import("../inference/registry.js");
+    const { InferenceBudgetTracker } = await import("../inference/budget.js");
+    const { InferenceRouter } = await import("../inference/router.js");
+    const { DEFAULT_MODEL_STRATEGY_CONFIG } = await import("../inference/types.js");
+    const { applyStandaloneModelAvailability, standaloneModelStrategy } = await import("../standalone.js");
+
+    const registry = new ModelRegistry(db.raw);
+    registry.initialize();
+    applyStandaloneModelAvailability(registry, { anthropicApiKey: "sk-ant-x" });
+
+    const strategy = { ...DEFAULT_MODEL_STRATEGY_CONFIG, ...standaloneModelStrategy({ anthropicApiKey: "sk-ant-x" }) };
+    const router = new InferenceRouter(db.raw, registry, new InferenceBudgetTracker(db.raw, strategy));
+
+    expect(router.selectModel("high", "agent_turn")?.modelId).toBe("claude-opus-5-5");
+    expect(router.selectModel("normal", "agent_turn")?.modelId).toBe("claude-opus-5-5");
+    expect(router.selectModel("low_compute", "agent_turn")?.modelId).toBe("claude-haiku-5-5");
+    expect(router.selectModel("critical", "agent_turn")?.modelId).toBe("claude-haiku-5-5");
+    expect(registry.get("gpt-5.2")?.enabled).toBe(false);
+  });
+
+  it("keeps OpenAI models when an OpenAI key is set", async () => {
+    const { ModelRegistry } = await import("../inference/registry.js");
+    const { applyStandaloneModelAvailability, standaloneModelStrategy } = await import("../standalone.js");
+    const registry = new ModelRegistry(db.raw);
+    registry.initialize();
+    applyStandaloneModelAvailability(registry, { openaiApiKey: "sk-x" });
+    expect(registry.get("gpt-5.2")?.enabled).toBe(true);
+    expect(registry.get("claude-opus-5-5")?.enabled).toBe(false);
+    expect(standaloneModelStrategy({ openaiApiKey: "sk-x" })).toBeUndefined();
+  });
+
+  it("Anthropic messages always start and end with a user turn", async () => {
+    const { transformMessagesForAnthropic } = await import("../conway/inference.js");
+    const onlySystem = transformMessagesForAnthropic([{ role: "system", content: "sys" }]);
+    expect(onlySystem.system).toBe("sys");
+    expect(onlySystem.messages).toEqual([{ role: "user", content: "Continue." }]);
+
+    const endsWithAssistant = transformMessagesForAnthropic([
+      { role: "system", content: "sys" },
+      { role: "assistant", content: "" },
+    ]);
+    expect(endsWithAssistant.messages[0].role).toBe("user");
+    expect(endsWithAssistant.messages[1]).toEqual({
+      role: "assistant",
+      content: [{ type: "text", text: "(no content)" }],
+    });
+    expect(endsWithAssistant.messages[2].role).toBe("user");
+  });
+});

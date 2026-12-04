@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/cyuezer1701/automaton/claude/standalone-mode/scripts/install-standalone.sh | sudo sh
 #
-# Asks for your wallet address, your OpenAI key and a budget, then installs
+# Asks for your wallet address, your Claude or OpenAI key and a budget, then installs
 # the agent to /opt/automaton and runs it as the systemd service "automaton".
 # Use a server that runs nothing else: the agent gets full shell access.
 set -e
@@ -41,13 +41,17 @@ while :; do
 done
 
 while :; do
-  ask "OpenAI API key (sk-...): "; OPENAI_KEY=$(echo "$REPLY" | tr -d ' ')
-  case "$OPENAI_KEY" in sk-*) break ;; esac
-  echo "OpenAI keys start with sk-."
+  ask "AI key (Claude: sk-ant-..., or OpenAI: sk-...): "; AI_KEY=$(echo "$REPLY" | tr -d ' ')
+  case "$AI_KEY" in
+    sk-ant-*) PROVIDER=anthropic; break ;;
+    sk-*) PROVIDER=openai; break ;;
+  esac
+  echo "Keys start with sk-ant- (Claude) or sk- (OpenAI)."
 done
+echo "Provider: $PROVIDER"
 
-ask "Total AI budget in dollars [10]: "; BUDGET=${REPLY:-10}
-ask "Max AI spend per day in dollars [3]: "; DAILY=${REPLY:-3}
+ask "Total AI budget in dollars [30]: "; BUDGET=${REPLY:-30}
+ask "Max AI spend per day in dollars [5]: "; DAILY=${REPLY:-5}
 
 say "Installing Node.js and git (if needed)..."
 NODE_MAJOR=$(node -e 'process.stdout.write(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)
@@ -72,16 +76,16 @@ pnpm build
 say "Writing settings..."
 PUBLIC_IP=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)
 umask 077
-NAME="$NAME" CREATOR="$CREATOR" OPENAI_KEY="$OPENAI_KEY" BUDGET="$BUDGET" DAILY="$DAILY" PUBLIC_IP="$PUBLIC_IP" \
+NAME="$NAME" CREATOR="$CREATOR" AI_KEY="$AI_KEY" PROVIDER="$PROVIDER" BUDGET="$BUDGET" DAILY="$DAILY" PUBLIC_IP="$PUBLIC_IP" \
 node -e '
 const e = process.env;
 const toCents = (v, d) => { const n = Math.round(parseFloat(String(v).replace(",", ".")) * 100); return n > 0 ? n : d; };
 const s = {
   name: e.NAME,
   creatorAddress: e.CREATOR,
-  openaiApiKey: e.OPENAI_KEY,
-  budgetCents: toCents(e.BUDGET, 1000),
-  maxInferenceDailyCents: toCents(e.DAILY, 300),
+  [e.PROVIDER === "anthropic" ? "anthropicApiKey" : "openaiApiKey"]: e.AI_KEY,
+  budgetCents: toCents(e.BUDGET, 3000),
+  maxInferenceDailyCents: toCents(e.DAILY, 500),
   genesisPrompt: require("fs").readFileSync("scripts/genesis-prompt.txt", "utf8").trim(),
 };
 if (e.PUBLIC_IP) s.publicHost = e.PUBLIC_IP;

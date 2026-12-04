@@ -120,3 +120,42 @@ export function createStandaloneClient(params: {
   };
   return client;
 }
+
+/** Minimal view of the model registry used here (avoids a circular import). */
+interface RegistryLike {
+  getAll(): Array<{ modelId: string; provider: string; enabled: boolean }>;
+  setEnabled(modelId: string, enabled: boolean): void;
+}
+
+/**
+ * Standalone mode: only offer models whose provider has a key configured,
+ * so routing never picks a model that would need Conway's proxy.
+ */
+export function applyStandaloneModelAvailability(
+  registry: RegistryLike,
+  config: Pick<AutomatonConfig, "openaiApiKey" | "anthropicApiKey">,
+): void {
+  for (const entry of registry.getAll()) {
+    let enabled: boolean | undefined;
+    if (entry.provider === "openai") enabled = !!config.openaiApiKey;
+    else if (entry.provider === "anthropic") enabled = !!config.anthropicApiKey;
+    else if (entry.provider === "conway") enabled = false;
+    if (enabled !== undefined && enabled !== entry.enabled) {
+      registry.setEnabled(entry.modelId, enabled);
+    }
+  }
+}
+
+/** Default models for standalone mode, by available provider. */
+export function standaloneModelStrategy(
+  keys: { openaiApiKey?: string; anthropicApiKey?: string },
+): { inferenceModel: string; lowComputeModel: string; criticalModel: string } | undefined {
+  if (keys.anthropicApiKey && !keys.openaiApiKey) {
+    return {
+      inferenceModel: "claude-opus-5-5",
+      lowComputeModel: "claude-haiku-5-5",
+      criticalModel: "claude-haiku-5-5",
+    };
+  }
+  return undefined;
+}

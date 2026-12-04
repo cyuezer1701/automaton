@@ -276,9 +276,12 @@ async function chatViaAnthropic(params: {
   httpClient: ResilientHttpClient;
 }): Promise<InferenceResponse> {
   const transformed = transformMessagesForAnthropic(params.messages);
+  // Current Claude models think adaptively by default and the thinking counts
+  // against max_tokens, so leave room for it. Billing follows actual usage.
+  const ANTHROPIC_MIN_MAX_TOKENS = 16000;
   const body: Record<string, unknown> = {
     model: params.model,
-    max_tokens: params.tokenLimit,
+    max_tokens: Math.max(params.tokenLimit, ANTHROPIC_MIN_MAX_TOKENS),
     messages:
       transformed.messages.length > 0
         ? transformed.messages
@@ -289,9 +292,8 @@ async function chatViaAnthropic(params: {
     body.system = transformed.system;
   }
 
-  if (params.temperature !== undefined) {
-    body.temperature = params.temperature;
-  }
+  // Sampling parameters (temperature/top_p/top_k) are rejected by current
+  // Claude models, so they are never sent.
 
   if (params.tools && params.tools.length > 0) {
     body.tools = params.tools.map((tool) => ({
@@ -366,7 +368,7 @@ async function chatViaAnthropic(params: {
   };
 }
 
-function transformMessagesForAnthropic(
+export function transformMessagesForAnthropic(
   messages: ChatMessage[],
 ): { system?: string; messages: Array<Record<string, unknown>> } {
   const systemParts: string[] = [];
@@ -406,7 +408,8 @@ function transformMessagesForAnthropic(
         });
       }
       if (content.length === 0) {
-        content.push({ type: "text", text: "" });
+        // The Anthropic API rejects empty text blocks.
+        content.push({ type: "text", text: "(no content)" });
       }
       // Merge consecutive assistant messages
       const last = transformed[transformed.length - 1];
@@ -442,6 +445,16 @@ function transformMessagesForAnthropic(
         content: [toolResultBlock],
       });
     }
+  }
+
+  // The conversation must start and end with a user turn: current Claude
+  // models reject a trailing assistant message (prefill), and a request
+  // needs at least one message.
+  if (transformed.length === 0 || transformed[0].role !== "user") {
+    transformed.unshift({ role: "user", content: "Continue." });
+  }
+  if (transformed[transformed.length - 1].role !== "user") {
+    transformed.push({ role: "user", content: "Continue." });
   }
 
   return {

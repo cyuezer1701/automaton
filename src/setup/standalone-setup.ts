@@ -28,7 +28,8 @@ import { getWallet, getAutomatonDir } from "../identity/wallet.js";
 import { createConfig, saveConfig, loadConfig } from "../config.js";
 import { writeDefaultHeartbeatConfig } from "../heartbeat/config.js";
 import { generateSoulMd, installDefaultSkills } from "./defaults.js";
-import { enableStandaloneProcess } from "../standalone.js";
+import { enableStandaloneProcess, standaloneModelStrategy } from "../standalone.js";
+import { DEFAULT_MODEL_STRATEGY_CONFIG } from "../inference/types.js";
 
 export interface StandaloneSettings {
   name: string;
@@ -111,6 +112,7 @@ export async function runStandaloneSetup(settingsPath: string): Promise<{ wallet
     requireConfirmationAboveCents: 200,
   };
 
+  const models = standaloneModelStrategy(settings);
   const config = createConfig({
     name: settings.name,
     genesisPrompt: settings.genesisPrompt,
@@ -128,6 +130,12 @@ export async function runStandaloneSetup(settingsPath: string): Promise<{ wallet
     standaloneBudgetCents: settings.budgetCents,
     publicHost: settings.publicHost,
     maxChildren: 0,
+    ...(models
+      ? {
+          inferenceModel: models.inferenceModel,
+          modelStrategy: { ...DEFAULT_MODEL_STRATEGY_CONFIG, ...models },
+        }
+      : {}),
   });
   saveConfig(config);
   writeDefaultHeartbeatConfig();

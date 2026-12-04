@@ -49,7 +49,7 @@ import { ulid } from "ulid";
 import { ModelRegistry } from "../inference/registry.js";
 import { InferenceBudgetTracker } from "../inference/budget.js";
 import { InferenceRouter } from "../inference/router.js";
-import { isStandalone, STANDALONE_DISABLED_TOOLS } from "../standalone.js";
+import { isStandalone, STANDALONE_DISABLED_TOOLS, applyStandaloneModelAvailability } from "../standalone.js";
 import { MemoryRetriever } from "../memory/retrieval.js";
 import { MemoryIngestionPipeline } from "../memory/ingestion.js";
 import { DEFAULT_MEMORY_BUDGET } from "../types.js";
@@ -119,6 +119,7 @@ export async function runAgentLoop(
   };
   const modelRegistry = new ModelRegistry(db.raw);
   modelRegistry.initialize();
+  if (standalone) applyStandaloneModelAvailability(modelRegistry, config);
 
   // Discover Ollama models if configured
   if (ollamaBaseUrl) {

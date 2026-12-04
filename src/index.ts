@@ -39,6 +39,7 @@ import {
   enableStandaloneProcess,
   createStandaloneClient,
   getRemainingBudgetCents,
+  applyStandaloneModelAvailability,
 } from "./standalone.js";
 import { randomUUID } from "crypto";
 import { keccak256, toHex } from "viem";
@@ -330,6 +331,7 @@ async function run(): Promise<void> {
   // "gpt-oss:120b" route to Ollama based on their registered provider, not heuristics.
   const modelRegistry = new ModelRegistry(db.raw);
   modelRegistry.initialize();
+  if (standalone) applyStandaloneModelAvailability(modelRegistry, config);
   const inference = createInferenceClient({
     apiUrl: config.conwayApiUrl,
     apiKey,
