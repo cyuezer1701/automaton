@@ -49,6 +49,15 @@ import { ulid } from "ulid";
 import { ModelRegistry } from "../inference/registry.js";
 import { InferenceBudgetTracker } from "../inference/budget.js";
 import { InferenceRouter } from "../inference/router.js";
+import {
+  isStandalone,
+  STANDALONE_DISABLED_TOOLS,
+  applyStandaloneModelAvailability,
+  getBaseEthBalance,
+  standaloneStatusNotes,
+  getTodayInferenceSpendCents,
+  nextUtcMidnight,
+} from "../standalone.js";
 import { MemoryRetriever } from "../memory/retrieval.js";
 import { MemoryIngestionPipeline } from "../memory/ingestion.js";
 import { DEFAULT_MEMORY_BUDGET } from "../types.js";
@@ -96,7 +105,10 @@ export async function runAgentLoop(
   const { identity, config, db, conway, inference, social, skills, policyEngine, spendTracker, onStateChange, onTurnComplete, ollamaBaseUrl } =
     options;
 
-  const builtinTools = createBuiltinTools(identity.sandboxId);
+  const standalone = isStandalone(config);
+  const builtinTools = createBuiltinTools(identity.sandboxId).filter(
+    (t) => !standalone || !STANDALONE_DISABLED_TOOLS.has(t.name),
+  );
   const installedTools = loadInstalledTools(db);
   const tools = [...builtinTools, ...installedTools];
   const toolContext: ToolContext = {
@@ -115,6 +127,7 @@ export async function runAgentLoop(
   };
   const modelRegistry = new ModelRegistry(db.raw);
   modelRegistry.initialize();
+  if (standalone) applyStandaloneModelAvailability(modelRegistry, config);
 
   // Discover Ollama models if configured
   if (ollamaBaseUrl) {
@@ -406,9 +419,30 @@ export async function runAgentLoop(
         break;
       }
 
+      // Standalone mode: daily AI limit (UTC day). Sleep until midnight UTC; inbox stays unread.
+      const dailyLimit = config.treasuryPolicy?.maxInferenceDailyCents ?? 0;
+      if (standalone && dailyLimit > 0) {
+        const today = getTodayInferenceSpendCents(db.raw);
+        if (today >= dailyLimit) {
+          const until = nextUtcMidnight();
+          log(
+            config,
+            `[BUDGET] Daily AI limit reached ($${(today / 100).toFixed(2)} of $${(dailyLimit / 100).toFixed(2)}). Sleeping until ${until}.`,
+          );
+          db.setKV("sleep_until", until);
+          db.setAgentState("sleeping");
+          onStateChange?.("sleeping");
+          running = false;
+          break;
+        }
+      }
+
       // Check for unprocessed inbox messages using the state machine:
       // received → in_progress (claim) → processed (on success) or received/failed (on failure)
-      if (!pendingInput) {
+      // Claim inbox messages even when a wakeup prompt is pending, so a message
+      // that woke the agent is part of the very first turn (otherwise the agent
+      // can go straight back to sleep without ever reading it).
+      if (!pendingInput || pendingInput.source === "wakeup") {
         claimedMessages = claimInboxMessages(db.raw, 10);
         if (claimedMessages.length > 0) {
           const formatted = claimedMessages
@@ -421,12 +455,28 @@ export async function runAgentLoop(
               return `[Message from ${from.content}]: ${content.content}`;
             })
             .join("\n\n");
-          pendingInput = { content: formatted, source: "agent" };
+          pendingInput = pendingInput
+            ? { content: `${pendingInput.content}\n\nNew messages (read and act on these first):\n\n${formatted}`, source: pendingInput.source }
+            : { content: formatted, source: "agent" };
         }
       }
 
       // Refresh financial state periodically
       financial = await getFinancialState(conway, identity.address, db, config.chainType || identity.chainType || "evm");
+
+      // Standalone mode: the budget is a hard stop. No topups, no grace period.
+      if (standalone && financial.creditsCents <= 0) {
+        log(
+          config,
+          config.standaloneBudgetMonthly
+            ? "[BUDGET] This month's budget is used up. Pausing until next month."
+            : "[BUDGET] Standalone budget used up. Stopping. Raise the budget with --set-budget to continue.",
+        );
+        db.setAgentState("dead");
+        onStateChange?.("dead");
+        running = false;
+        break;
+      }
 
       // Check survival tier
       // api_unreachable: creditsCents === -1 means API failed with no cache.
@@ -501,6 +551,25 @@ export async function runAgentLoop(
       const recentTurns = trimContext(
         meaningfulTurns.length > 0 ? meaningfulTurns : allTurns.slice(-2),
       );
+      let extraStatus: string | undefined;
+      if (standalone) {
+        let registered = false;
+        try {
+          registered = !!db.getRegistryEntry();
+        } catch {
+          // no registry table yet
+        }
+        const ethBalance =
+          (config.chainType || identity.chainType || "evm") === "evm"
+            ? await getBaseEthBalance(identity.address, config.rpcUrl)
+            : undefined;
+        extraStatus = standaloneStatusNotes({
+          monthly: config.standaloneBudgetMonthly === true,
+          ethBalance,
+          registered,
+          publicHost: config.publicHost,
+        });
+      }
       const systemPrompt = buildSystemPrompt({
         identity,
         config,
@@ -510,6 +579,7 @@ export async function runAgentLoop(
         tools,
         skills,
         isFirstRun,
+        extraStatus,
       });
 
       // Phase 2.2: Pre-turn memory retrieval

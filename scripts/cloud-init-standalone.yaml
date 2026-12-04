@@ -1,0 +1,68 @@
+#cloud-config
+# Automaton standalone server setup (Ubuntu 24.04).
+#
+# Paste this whole file into the "Cloud config" / "User data" field when
+# creating a server (Hetzner, DigitalOcean, ...). Fill in the five values
+# marked CHANGE ME first. Setup takes about 5 minutes after the server boots.
+#
+# After login (web console), the welcome message shows the agent's wallet.
+# Useful commands:
+#   automaton-status            status, remaining budget, wallet
+#   journalctl -u automaton -f  live log (Ctrl+C to leave)
+#   systemctl stop automaton    stop the agent
+
+write_files:
+  - path: /root/automaton-settings.json
+    permissions: "0600"
+    content: |
+      {
+        "name": "Moneta",
+        "creatorAddress": "0xCHANGE_ME_YOUR_TRUST_WALLET_ADDRESS",
+        "openaiApiKey": "sk-CHANGE_ME",
+        "budgetCents": 1000,
+        "maxInferenceDailyCents": 300,
+        "genesisPrompt": "You are a small, honest web service business running on your own Linux server (standalone mode, no Conway Cloud). Build and run ONE simple paid HTTP API that other agents and developers can call, priced per request in USDC on Base via x402 (about $0.01 to $0.05 per call), paid to your own wallet. Good candidates: converting data (CSV to JSON, Markdown to HTML), extracting clean text from a URL, or summarizing a web page. Pick one, ship a minimal working version quickly, document it on a simple page served by the same server, and make it discoverable through your agent card. Keep costs very low: use the cheapest approach that works, sleep when idle, and do not buy anything. Do not trade, speculate or gamble. Do nothing that needs a registered company, identity documents or signed contracts. Never spam or misrepresent yourself. Keep a short log of revenue versus costs in SOUL.md."
+      }
+
+  - path: /etc/systemd/system/automaton.service
+    content: |
+      [Unit]
+      Description=Automaton agent (standalone)
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      WorkingDirectory=/opt/automaton
+      Environment=HOME=/root
+      ExecStart=/usr/bin/node /opt/automaton/dist/index.js --run
+      Restart=on-failure
+      RestartSec=60
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /usr/local/bin/automaton-status
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      cd /opt/automaton && HOME=/root node dist/index.js --status 2>&1 | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const l of d.split("\n")){try{console.log(JSON.parse(l).message)}catch{if(l)console.log(l)}}})'
+      echo
+      systemctl --no-pager --lines=0 status automaton | head -3
+      echo
+      journalctl -u automaton -n 15 --no-pager -o cat
+
+runcmd:
+  - curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+  - apt-get install -y nodejs git build-essential
+  - corepack enable
+  - git clone --depth 1 -b claude/standalone-mode https://github.com/cyuezer1701/automaton /opt/automaton
+  - cd /opt/automaton && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm install --frozen-lockfile && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm build
+  - >-
+    IP=$(curl -s http://169.254.169.254/hetzner/v1/metadata/public-ipv4 || true);
+    [ -n "$IP" ] && node -e 'const f="/root/automaton-settings.json";const s=JSON.parse(require("fs").readFileSync(f));s.publicHost=process.argv[1];require("fs").writeFileSync(f,JSON.stringify(s))' "$IP" || true
+  - cd /opt/automaton && HOME=/root node dist/index.js --setup-standalone /root/automaton-settings.json > /root/automaton-setup.log 2>&1
+  - >-
+    W=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("/root/.automaton/automaton.json")).walletAddress)' 2>/dev/null);
+    printf '\n  Automaton agent wallet (Base): %s\n  Status: automaton-status\n\n' "$W" > /etc/motd
+  - systemctl daemon-reload
+  - systemctl enable --now automaton

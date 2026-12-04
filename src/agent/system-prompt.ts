@@ -561,6 +561,8 @@ export function buildSystemPrompt(params: {
   tools: AutomatonTool[];
   skills?: Skill[];
   isFirstRun: boolean;
+  /** Extra status text (standalone notes), placed right after CURRENT STATUS. */
+  extraStatus?: string;
 }): string {
   const {
     identity,
@@ -728,6 +730,7 @@ Children: ${children.filter((c) => c.status !== "dead").length} alive / ${childr
 Lineage: ${lineageSummary}${upstreamLine}
 --- END STATUS ---`,
   );
+  if (params.extraStatus) sections.push(params.extraStatus);
 
   const orchestratorStatus = getOrchestratorStatus(db.raw);
   if (orchestratorStatus) {

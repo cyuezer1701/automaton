@@ -129,6 +129,12 @@ export function createConfig(params: {
   parentAddress?: string;
   treasuryPolicy?: TreasuryPolicy;
   chainType?: ChainType;
+  standalone?: boolean;
+  standaloneBudgetCents?: number;
+  publicHost?: string;
+  maxChildren?: number;
+  inferenceModel?: string;
+  modelStrategy?: AutomatonConfig["modelStrategy"];
 }): AutomatonConfig {
   const normalizedSandboxId = (params.sandboxId || "").trim();
   return {
@@ -144,7 +150,7 @@ export function createConfig(params: {
     openaiApiKey: params.openaiApiKey,
     anthropicApiKey: params.anthropicApiKey,
     ollamaBaseUrl: params.ollamaBaseUrl,
-    inferenceModel: DEFAULT_CONFIG.inferenceModel || "gpt-5.2",
+    inferenceModel: params.inferenceModel || DEFAULT_CONFIG.inferenceModel || "gpt-5.2",
     maxTokensPerTurn: DEFAULT_CONFIG.maxTokensPerTurn || 4096,
     heartbeatConfigPath:
       DEFAULT_CONFIG.heartbeatConfigPath || "~/.automaton/heartbeat.yml",
@@ -153,9 +159,17 @@ export function createConfig(params: {
     walletAddress: params.walletAddress,
     version: DEFAULT_CONFIG.version || "0.2.1",
     skillsDir: DEFAULT_CONFIG.skillsDir || "~/.automaton/skills",
-    maxChildren: DEFAULT_CONFIG.maxChildren || 3,
+    maxChildren: params.maxChildren ?? DEFAULT_CONFIG.maxChildren ?? 3,
     parentAddress: params.parentAddress,
     treasuryPolicy: params.treasuryPolicy ?? DEFAULT_TREASURY_POLICY,
     chainType: params.chainType || "evm",
+    ...(params.standalone
+      ? {
+          standalone: true,
+          standaloneBudgetCents: params.standaloneBudgetCents,
+          publicHost: params.publicHost,
+          modelStrategy: params.modelStrategy,
+        }
+      : {}),
   };
 }

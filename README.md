@@ -40,6 +40,15 @@ curl -fsSL https://conway.tech/automaton.sh | sh
 
 Note: Conway Cloud, Domains, and Inference has seen immense demand. We are working on scaling & perfomance.
 
+## Standalone Mode (no Conway Cloud)
+
+Conway Cloud is closed to new users. Standalone mode runs the automaton on any Linux server with your own OpenAI, Anthropic or Ollama key and a fixed AI budget. When the budget is used up, the agent stops. USDC in the wallet is never converted into Conway credits, and sandboxes, domains, credit transfers and child agents are disabled.
+
+- Interactive: `node dist/index.js --run` and answer "Y" to standalone mode.
+- Non-interactive: `node dist/index.js --setup-standalone settings.json` (see `src/setup/standalone-setup.ts`).
+- Existing server: `curl -fsSL https://raw.githubusercontent.com/cyuezer1701/automaton/claude/standalone-mode/scripts/install-standalone.sh | sudo sh` (asks for wallet, key and budget).
+- One-paste server setup: fill in `scripts/cloud-init-standalone.yaml` and paste it into your cloud provider's "cloud config" / "user data" field.
+
 ## How It Works
 
 Every automaton runs a continuous loop: **Think → Act → Observe → Repeat.**

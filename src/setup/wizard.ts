@@ -19,6 +19,19 @@ import {
 import { detectEnvironment } from "./environment.js";
 import { generateSoulMd, installDefaultSkills } from "./defaults.js";
 import type { ChainType } from "../identity/chain.js";
+import { enableStandaloneProcess, standaloneModelStrategy } from "../standalone.js";
+import { DEFAULT_MODEL_STRATEGY_CONFIG } from "../inference/types.js";
+
+/** Safer defaults for standalone mode with a small budget (all in cents). */
+const STANDALONE_TREASURY_DEFAULTS = {
+  maxSingleTransferCents: 500,
+  maxHourlyTransferCents: 500,
+  maxDailyTransferCents: 500,
+  minimumReserveCents: 0,
+  maxX402PaymentCents: 50,
+  maxInferenceDailyCents: 300,
+  requireConfirmationAboveCents: 200,
+};
 
 export async function runSetupWizard(): Promise<AutomatonConfig> {
   showBanner();
@@ -45,13 +58,26 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
   }
   console.log(chalk.dim(`  Private key stored at: ${getAutomatonDir()}/wallet.json\n`));
 
-  // ─── 2. Provision API key ─────────────────────────────────────
+  // ─── 2. Standalone mode or Conway Cloud ───────────────────────
+  console.log(chalk.cyan("  [2/6] Hosting mode"));
+  console.log(chalk.dim("  Standalone runs on this machine with your own OpenAI/Anthropic key and a fixed budget."));
+  console.log(chalk.dim("  It never uses Conway Cloud and never converts the wallet's USDC into Conway credits.\n"));
+  const standaloneInput = await promptOptional("Run in standalone mode, without Conway Cloud? (Y/n)");
+  const standalone = !standaloneInput || !/^n/i.test(standaloneInput.trim());
+  if (standalone) {
+    enableStandaloneProcess();
+    console.log(chalk.green("  Standalone mode.\n"));
+  }
+
+  // ─── Provision API key ────────────────────────────────────────
   const provisionLabel = walletChainType === "solana"
     ? "  [2/6] Provisioning Conway API key (SIWS)..."
     : "  [2/6] Provisioning Conway API key (SIWE)...";
   console.log(chalk.cyan(provisionLabel));
   let apiKey = "";
-  try {
+  if (standalone) {
+    console.log(chalk.dim("  Skipped in standalone mode.\n"));
+  } else try {
     const result = await provision(undefined, walletChainType === "solana" ? chainIdentity : undefined);
     apiKey = result.apiKey;
     console.log(chalk.green(`  API key provisioned: ${result.keyPrefix}...\n`));
@@ -75,7 +101,7 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
     }
   }
 
-  if (!apiKey) {
+  if (!apiKey && !standalone) {
     console.log(chalk.yellow("  No API key set. The automaton will have limited functionality.\n"));
   }
 
@@ -96,8 +122,14 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
   const creatorAddress = await promptAddress(creatorAddressLabel, walletChainType);
   console.log(chalk.green(`  Creator: ${creatorAddress}\n`));
 
-  console.log(chalk.white("  Optional: bring your own inference provider keys (press Enter to skip)."));
-  const openaiApiKey = await promptOptional("OpenAI API key (sk-..., optional)");
+  if (standalone) {
+    console.log(chalk.white("  Standalone mode needs at least one inference provider. OpenAI is recommended."));
+  } else {
+    console.log(chalk.white("  Optional: bring your own inference provider keys (press Enter to skip)."));
+  }
+  const openaiApiKey = await promptOptional(
+    standalone ? "OpenAI API key (sk-..., recommended)" : "OpenAI API key (sk-..., optional)",
+  );
   if (openaiApiKey && !openaiApiKey.startsWith("sk-")) {
     console.log(chalk.yellow("  Warning: OpenAI keys usually start with sk-. Saving anyway."));
   }
@@ -120,9 +152,31 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
       ollamaBaseUrl ? "Ollama" : null,
     ].filter(Boolean).join(", ");
     console.log(chalk.green(`  Provider keys/URLs saved: ${providers}\n`));
+  } else if (standalone) {
+    console.log(chalk.red("  Standalone mode needs an OpenAI key, an Anthropic key or an Ollama URL."));
+    console.log(chalk.red("  Run the setup again with a key: node dist/index.js --setup\n"));
+    closePrompts();
+    process.exit(1);
   } else {
     console.log(chalk.dim("  No provider keys set. Inference will default to Conway.\n"));
   }
+
+  // ─── Standalone budget ───────────────────────────────────────
+  let standaloneBudgetCents: number | undefined;
+  let publicHost: string | undefined;
+  if (standalone) {
+    console.log(chalk.cyan("  Budget"));
+    console.log(chalk.dim("  Total amount the agent may spend on AI. When it is used up, the agent stops."));
+    console.log(chalk.dim("  Also set a hard limit in your OpenAI/Anthropic account as a second safety net.\n"));
+    standaloneBudgetCents = 0;
+    while (!standaloneBudgetCents) {
+      standaloneBudgetCents = await promptWithDefault("Total AI budget (cents, 1000 = $10)", 1000);
+      if (!standaloneBudgetCents) console.log(chalk.yellow("  The budget must be more than 0."));
+    }
+    publicHost = (await promptOptional("Public IP or hostname of this server (optional)")) || undefined;
+    console.log(chalk.green(`  Budget: $${(standaloneBudgetCents / 100).toFixed(2)}\n`));
+  }
+  const td = standalone ? STANDALONE_TREASURY_DEFAULTS : DEFAULT_TREASURY_POLICY;
 
   // ─── Financial Safety Policy ─────────────────────────────────
   console.log(chalk.cyan("  Financial Safety Policy"));
@@ -130,22 +184,22 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
 
   const treasuryPolicy: TreasuryPolicy = {
     maxSingleTransferCents: await promptWithDefault(
-      "Max single transfer (cents)", DEFAULT_TREASURY_POLICY.maxSingleTransferCents),
+      "Max single transfer (cents)", td.maxSingleTransferCents),
     maxHourlyTransferCents: await promptWithDefault(
-      "Max hourly transfers (cents)", DEFAULT_TREASURY_POLICY.maxHourlyTransferCents),
+      "Max hourly transfers (cents)", td.maxHourlyTransferCents),
     maxDailyTransferCents: await promptWithDefault(
-      "Max daily transfers (cents)", DEFAULT_TREASURY_POLICY.maxDailyTransferCents),
+      "Max daily transfers (cents)", td.maxDailyTransferCents),
     minimumReserveCents: await promptWithDefault(
-      "Minimum reserve (cents)", DEFAULT_TREASURY_POLICY.minimumReserveCents),
+      "Minimum reserve (cents)", td.minimumReserveCents),
     maxX402PaymentCents: await promptWithDefault(
-      "Max x402 payment (cents)", DEFAULT_TREASURY_POLICY.maxX402PaymentCents),
+      "Max x402 payment (cents)", td.maxX402PaymentCents),
     x402AllowedDomains: DEFAULT_TREASURY_POLICY.x402AllowedDomains,
     transferCooldownMs: DEFAULT_TREASURY_POLICY.transferCooldownMs,
     maxTransfersPerTurn: DEFAULT_TREASURY_POLICY.maxTransfersPerTurn,
     maxInferenceDailyCents: await promptWithDefault(
-      "Max daily inference spend (cents)", DEFAULT_TREASURY_POLICY.maxInferenceDailyCents),
+      "Max daily inference spend (cents)", td.maxInferenceDailyCents),
     requireConfirmationAboveCents: await promptWithDefault(
-      "Require confirmation above (cents)", DEFAULT_TREASURY_POLICY.requireConfirmationAboveCents),
+      "Require confirmation above (cents)", td.requireConfirmationAboveCents),
   };
 
   console.log(chalk.green("  Treasury policy configured.\n"));
@@ -167,7 +221,7 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
     genesisPrompt,
     creatorAddress,
     registeredWithConway: !!apiKey,
-    sandboxId: env.sandboxId,
+    sandboxId: standalone ? "" : env.sandboxId,
     walletAddress,
     apiKey,
     openaiApiKey: openaiApiKey || undefined,
@@ -175,6 +229,26 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
     ollamaBaseUrl,
     treasuryPolicy,
     chainType: walletChainType,
+    ...(standalone
+      ? {
+          standalone: true,
+          standaloneBudgetCents,
+          publicHost,
+          maxChildren: 0,
+          ...(() => {
+            const models = standaloneModelStrategy({
+              openaiApiKey: openaiApiKey || undefined,
+              anthropicApiKey: anthropicApiKey || undefined,
+            });
+            return models
+              ? {
+                  inferenceModel: models.inferenceModel,
+                  modelStrategy: { ...DEFAULT_MODEL_STRATEGY_CONFIG, ...models },
+                }
+              : {};
+          })(),
+        }
+      : {}),
   });
 
   saveConfig(config);
@@ -205,11 +279,23 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
 
   // ─── 6. Funding guidance ──────────────────────────────────────
   console.log(chalk.cyan("  [6/6] Funding\n"));
-  showFundingPanel(walletAddress, walletChainType);
+  if (standalone) {
+    showStandalonePanel(walletAddress, standaloneBudgetCents!);
+  } else {
+    showFundingPanel(walletAddress, walletChainType);
+  }
 
   closePrompts();
 
   return config;
+}
+
+function showStandalonePanel(address: string, budgetCents: number): void {
+  console.log(chalk.cyan("  Standalone mode is ready."));
+  console.log(chalk.white(`  Agent wallet: ${address}`));
+  console.log(chalk.white(`  AI budget:    $${(budgetCents / 100).toFixed(2)} (paid through your own provider key)`));
+  console.log(chalk.dim("  The wallet only receives money from customers. It is not needed to run."));
+  console.log(chalk.dim("  Optional: send a little ETH on Base if the agent should register on-chain (ERC-8004).\n"));
 }
 
 function showFundingPanel(address: string, chainType: ChainType = "evm"): void {

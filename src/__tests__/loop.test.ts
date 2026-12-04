@@ -191,7 +191,10 @@ describe("Agent Loop", () => {
       (t) => t.input?.includes("Hello from another agent!"),
     );
     expect(inboxTurn).toBeDefined();
-    expect(inboxTurn!.inputSource).toBe("agent");
+    // A message waiting at wakeup is part of the very first (wakeup) turn,
+    // so the agent cannot go back to sleep without having read it.
+    expect(turns[0].input).toContain("Hello from another agent!");
+    expect(inboxTurn!.inputSource).toBe("wakeup");
   });
 
   it("MAX_TOOL_CALLS_PER_TURN limits tool calls", async () => {
