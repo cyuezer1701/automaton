@@ -806,10 +806,14 @@ export async function runAgentLoop(
 
       // ── Loop Detection ──
       if (turn.toolCalls.length > 0) {
+        // Pattern = tool names plus arguments, so that different shell commands
+        // in a row (normal building work) are not mistaken for a loop. Only truly
+        // identical calls count as repetition.
         const currentPattern = turn.toolCalls
-          .map((tc) => tc.name)
+          .map((tc) => `${tc.name}:${JSON.stringify(tc.arguments ?? {})}`)
           .sort()
           .join(",");
+        const currentToolNames = turn.toolCalls.map((tc) => tc.name).sort().join(",");
         lastToolPatterns.push(currentPattern);
 
         // Keep only the last MAX_REPETITIVE_TURNS entries
@@ -833,7 +837,7 @@ export async function runAgentLoop(
           log(config, `[LOOP] Enforcement: agent ignored loop warning, forcing sleep.`);
           pendingInput = {
             content:
-              `LOOP ENFORCEMENT: You were warned about repeating "${currentPattern}" but continued. ` +
+              `LOOP ENFORCEMENT: You were warned about repeating "${currentToolNames}" with the same arguments but continued. ` +
               `Forcing sleep to prevent credit waste. On next wake, try a DIFFERENT approach.`,
             source: "system",
           };
@@ -850,10 +854,10 @@ export async function runAgentLoop(
           lastToolPatterns.length === MAX_REPETITIVE_TURNS &&
           lastToolPatterns.every((p) => p === currentPattern)
         ) {
-          log(config, `[LOOP] Repetitive pattern detected: ${currentPattern}`);
+          log(config, `[LOOP] Repetitive pattern detected: ${currentToolNames}`);
           pendingInput = {
             content:
-              `LOOP DETECTED: You have called "${currentPattern}" ${MAX_REPETITIVE_TURNS} times in a row with similar results. ` +
+              `LOOP DETECTED: You have called "${currentToolNames}" with the same arguments ${MAX_REPETITIVE_TURNS} times in a row. ` +
               `STOP repeating yourself. You already know your status. DO SOMETHING DIFFERENT NOW. ` +
               `Pick ONE concrete task from your genesis prompt and execute it.`,
             source: "system",
