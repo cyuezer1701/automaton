@@ -75,6 +75,12 @@ export interface AutomatonConfig {
   rpcUrl?: string;
   /** Chain type for this automaton. Defaults to "evm" if absent. */
   chainType?: ChainType;
+  /** Run without Conway Cloud (local machine + own inference key). */
+  standalone?: boolean;
+  /** Standalone mode: total inference budget in cents. The agent stops when it is used up. */
+  standaloneBudgetCents?: number;
+  /** Standalone mode: public IP or hostname used for exposed ports. */
+  publicHost?: string;
 }
 
 export const DEFAULT_CONFIG: Partial<AutomatonConfig> = {

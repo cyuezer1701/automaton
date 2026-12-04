@@ -34,6 +34,12 @@ import { DEFAULT_TREASURY_POLICY } from "./types.js";
 import { createLogger, setGlobalLogLevel, StructuredLogger } from "./observability/logger.js";
 import { prettySink } from "./observability/pretty-sink.js";
 import { bootstrapTopup } from "./conway/topup.js";
+import {
+  isStandalone,
+  enableStandaloneProcess,
+  createStandaloneClient,
+  getRemainingBudgetCents,
+} from "./standalone.js";
 import { randomUUID } from "crypto";
 import { keccak256, toHex } from "viem";
 
@@ -196,8 +202,23 @@ async function run(): Promise<void> {
   // Load wallet (chain-aware)
   const { account, chainIdentity, chainType: walletChainType } = await getWallet();
   const resolvedChainType = config.chainType || walletChainType || "evm";
-  const apiKey = config.conwayApiKey || loadApiKeyFromConfig();
-  if (!apiKey) {
+  const standalone = isStandalone(config);
+  if (standalone) {
+    enableStandaloneProcess();
+    if (!config.openaiApiKey && !config.anthropicApiKey && !config.ollamaBaseUrl && !process.env.OLLAMA_BASE_URL) {
+      logger.error("Standalone mode needs an OpenAI key, an Anthropic key or an Ollama URL. Run: automaton --configure");
+      process.exit(1);
+    }
+    if (!config.standaloneBudgetCents || config.standaloneBudgetCents <= 0) {
+      logger.error("Standalone mode needs a budget (standaloneBudgetCents > 0). Run: automaton --setup");
+      process.exit(1);
+    }
+    logger.info(
+      `[${new Date().toISOString()}] Standalone mode: no Conway Cloud. Budget $${(config.standaloneBudgetCents / 100).toFixed(2)}.`,
+    );
+  }
+  const apiKey = config.conwayApiKey || loadApiKeyFromConfig() || "";
+  if (!apiKey && !standalone) {
     logger.error("No API key found. Run: automaton --provision");
     process.exit(1);
   }
@@ -238,16 +259,23 @@ async function run(): Promise<void> {
     db.setIdentity("automatonId", automatonId);
   }
 
-  // Create Conway client
-  const conway = createConwayClient({
-    apiUrl: config.conwayApiUrl,
-    apiKey,
-    sandboxId: config.sandboxId,
-  });
+  // Create Conway client (standalone: local-only wrapper, never calls Conway Cloud)
+  const conway = standalone
+    ? createStandaloneClient({
+        local: createConwayClient({ apiUrl: config.conwayApiUrl, apiKey, sandboxId: "" }),
+        db: db.raw,
+        budgetCents: config.standaloneBudgetCents!,
+        publicHost: config.publicHost,
+      })
+    : createConwayClient({
+        apiUrl: config.conwayApiUrl,
+        apiKey,
+        sandboxId: config.sandboxId,
+      });
 
   // Register automaton identity (one-time, immutable)
   const registrationState = db.getIdentity("conwayRegistrationStatus");
-  if (registrationState !== "registered") {
+  if (!standalone && registrationState !== "registered") {
     try {
       const genesisPromptHash = config.genesisPrompt
         ? keccak256(toHex(config.genesisPrompt))
@@ -302,7 +330,7 @@ async function run(): Promise<void> {
 
   // Create social client (chain-aware: pass ChainIdentity for Solana signing)
   let social: SocialClientInterface | undefined;
-  if (config.socialRelayUrl) {
+  if (config.socialRelayUrl && !standalone) {
     social = createSocialClient(config.socialRelayUrl, resolvedChainType === "solana" ? chainIdentity : account);
     logger.info(`[${new Date().toISOString()}] Social relay: ${config.socialRelayUrl}`);
   }
@@ -338,7 +366,11 @@ async function run(): Promise<void> {
 
   // Bootstrap topup: buy minimum credits ($5) from USDC so the agent can start.
   // The agent decides larger topups itself via the topup_credits tool.
-  try {
+  // Standalone mode: skipped, USDC is never converted to Conway credits.
+  if (standalone) {
+    const remaining = getRemainingBudgetCents(db.raw, config.standaloneBudgetCents!);
+    logger.info(`[${new Date().toISOString()}] Remaining budget: $${(remaining / 100).toFixed(2)}`);
+  } else try {
     let bootstrapTimer: ReturnType<typeof setTimeout>;
     const bootstrapTimeout = new Promise<null>((_, reject) => {
       bootstrapTimer = setTimeout(() => reject(new Error("bootstrap topup timed out")), 15_000);

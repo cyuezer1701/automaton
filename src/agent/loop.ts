@@ -49,6 +49,7 @@ import { ulid } from "ulid";
 import { ModelRegistry } from "../inference/registry.js";
 import { InferenceBudgetTracker } from "../inference/budget.js";
 import { InferenceRouter } from "../inference/router.js";
+import { isStandalone, STANDALONE_DISABLED_TOOLS } from "../standalone.js";
 import { MemoryRetriever } from "../memory/retrieval.js";
 import { MemoryIngestionPipeline } from "../memory/ingestion.js";
 import { DEFAULT_MEMORY_BUDGET } from "../types.js";
@@ -96,7 +97,10 @@ export async function runAgentLoop(
   const { identity, config, db, conway, inference, social, skills, policyEngine, spendTracker, onStateChange, onTurnComplete, ollamaBaseUrl } =
     options;
 
-  const builtinTools = createBuiltinTools(identity.sandboxId);
+  const standalone = isStandalone(config);
+  const builtinTools = createBuiltinTools(identity.sandboxId).filter(
+    (t) => !standalone || !STANDALONE_DISABLED_TOOLS.has(t.name),
+  );
   const installedTools = loadInstalledTools(db);
   const tools = [...builtinTools, ...installedTools];
   const toolContext: ToolContext = {
@@ -427,6 +431,15 @@ export async function runAgentLoop(
 
       // Refresh financial state periodically
       financial = await getFinancialState(conway, identity.address, db, config.chainType || identity.chainType || "evm");
+
+      // Standalone mode: the budget is a hard stop. No topups, no grace period.
+      if (standalone && financial.creditsCents <= 0) {
+        log(config, "[BUDGET] Standalone budget used up. Stopping. Raise standaloneBudgetCents to continue.");
+        db.setAgentState("dead");
+        onStateChange?.("dead");
+        running = false;
+        break;
+      }
 
       // Check survival tier
       // api_unreachable: creditsCents === -1 means API failed with no cache.

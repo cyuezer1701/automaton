@@ -302,6 +302,12 @@ async function configureGeneral(config: AutomatonConfig): Promise<void> {
     config.logLevel,
   );
   config.maxChildren = await askNumber("Max child automatons", config.maxChildren);
+  if (config.standalone) {
+    config.standaloneBudgetCents = await askNumber(
+      "Standalone total AI budget (cents)",
+      config.standaloneBudgetCents ?? 1000,
+    );
+  }
   config.socialRelayUrl = (await askString("Social relay URL", config.socialRelayUrl)) || undefined;
   config.rpcUrl = (await askString("RPC endpoint  (Base chain, e.g. https://mainnet.base.org)", config.rpcUrl)) || undefined;
 

@@ -13,6 +13,7 @@
  * Valid tiers: 5, 25, 100, 500, 1000, 2500 (USD)
  */
 
+import { isStandalone } from "../standalone.js";
 import type { PrivateKeyAccount, Address } from "viem";
 import { x402Fetch, getUsdcBalance } from "./x402.js";
 import { createLogger } from "../observability/logger.js";
@@ -42,6 +43,14 @@ export async function topupCredits(
   amountUsd: number,
   recipientAddress?: Address,
 ): Promise<TopupResult> {
+  if (isStandalone()) {
+    return {
+      success: false,
+      amountUsd,
+      error: "Credit topup is disabled in standalone mode (no Conway Cloud). USDC stays in the wallet.",
+    };
+  }
+
   const address = recipientAddress || account.address;
   const url = `${apiUrl}/pay/${amountUsd}/${address}`;
 
@@ -85,6 +94,10 @@ export async function topupForSandbox(params: {
   chainType?: ChainType;
 }): Promise<TopupResult | null> {
   const { apiUrl, account, error, chainType } = params;
+
+  if (isStandalone()) {
+    return null;
+  }
 
   // Solana wallets cannot use x402 for topup (EVM-only payment protocol)
   if (chainType === "solana") {
@@ -153,6 +166,11 @@ export async function bootstrapTopup(params: {
   chainType?: ChainType;
 }): Promise<TopupResult | null> {
   const { apiUrl, account, creditsCents, creditThresholdCents = 500, chainType } = params;
+
+  // Standalone mode: never convert USDC into Conway credits.
+  if (isStandalone()) {
+    return null;
+  }
 
   // Solana wallets cannot use x402 for topup (EVM-only payment protocol)
   if (chainType === "solana") {
