@@ -553,6 +553,97 @@ function readBody(req) {
   });
 }
 
+
+// ─── Read-only JSON for Claude (separate token) ───────────────
+
+const API_TOKEN_FILE = process.env.DASHBOARD_API_TOKEN_FILE || path.join(HOME, "dashboard-api-token.txt");
+const NOTE_FILES = ["WORKLOG.md", "SOUL.md", "MEMORY.md", "NOTES.md", "TODO.md", "PLAN.md"];
+
+function readApiToken() {
+  try {
+    return fs.readFileSync(API_TOKEN_FILE, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+function journal(lines) {
+  return new Promise((resolve) => {
+    execFile("journalctl", ["-u", SERVICE, "-n", String(lines), "--no-pager", "-o", "short-iso"], { timeout: 5000, maxBuffer: 2 * 1024 * 1024 }, (_e, out) => {
+      resolve(scrub(String(out || "")).split("\n").filter(Boolean).map((l) => (l.length > 600 ? l.slice(0, 600) + " …" : l)));
+    });
+  });
+}
+
+async function collectForClaude() {
+  const data = await collect();
+  const config = readJson(path.join(HOME, "automaton.json")) || {};
+  data.config = {
+    name: config.name,
+    inferenceModel: config.inferenceModel,
+    modelStrategy: config.modelStrategy ? { inferenceModel: config.modelStrategy.inferenceModel, lowComputeModel: config.modelStrategy.lowComputeModel } : undefined,
+    standalone: config.standalone,
+    standaloneBudgetCents: config.standaloneBudgetCents,
+    standaloneBudgetMonthly: config.standaloneBudgetMonthly,
+    treasuryPolicy: config.treasuryPolicy,
+    maxChildren: config.maxChildren,
+    publicHost: config.publicHost,
+    creatorAddress: config.creatorAddress,
+    walletAddress: config.walletAddress,
+  };
+  data.notes = {};
+  for (const f of NOTE_FILES) {
+    try {
+      const t = fs.readFileSync(path.join(HOME, f), "utf8");
+      data.notes[f] = cut(t, 20000);
+    } catch {}
+  }
+  const db = openDb();
+  if (db) {
+    try {
+      data.rawTurns = q(
+        db,
+        "SELECT timestamp, state, input, input_source, thinking, tool_calls, cost_cents FROM turns ORDER BY timestamp DESC LIMIT 40",
+      ).map((r) => {
+        let calls = [];
+        try {
+          calls = JSON.parse(r.tool_calls || "[]");
+        } catch {}
+        return {
+          at: r.timestamp,
+          state: r.state,
+          source: r.input_source,
+          input: r.input ? cut(r.input, 1500) : null,
+          thinking: cut(r.thinking, 4000),
+          tools: calls.map((t) => ({
+            name: t.name,
+            args: cut(JSON.stringify(t.arguments || {}), 1500),
+            result: cut(t.result, 1500),
+            error: t.error ? cut(t.error, 800) : null,
+          })),
+          costCents: r.cost_cents,
+        };
+      });
+      data.heartbeats = q(db, "SELECT name, schedule, task, enabled, last_run, next_run FROM heartbeat_entries");
+      data.goals = q(db, "SELECT * FROM goals ORDER BY rowid DESC LIMIT 20").map((g) => JSON.parse(scrub(JSON.stringify(g))));
+    } finally {
+      try {
+        db.close();
+      } catch {}
+    }
+  }
+  data.journal = await journal(120);
+  delete data.turns;
+  return data;
+}
+
+function apiAuthorized(req) {
+  const tok = readApiToken();
+  const h = String(req.headers.authorization || "");
+  const m = h.match(/^Bearer\s+(.+)$/i);
+  return !!tok && !!m && safeEqual(m[1].trim(), tok);
+}
+
 // ─── Pages ────────────────────────────────────────────────────
 
 const SECURITY_HEADERS = {
@@ -871,6 +962,23 @@ load(); setInterval(load, 30000);
 async function handle(req, res) {
   const url = new URL(req.url, "http://x");
   const ip = req.socket.remoteAddress || "?";
+
+  if (url.pathname === "/api/claude") {
+    const f = failures.get(ip);
+    if (f && f.until > Date.now()) return send(res, 429, "application/json", '{"error":"too many attempts"}');
+    if (!apiAuthorized(req)) {
+      const cur = failures.get(ip) || { count: 0, until: 0 };
+      if (++cur.count >= 5) { cur.until = Date.now() + 15 * 60 * 1000; cur.count = 0; }
+      failures.set(ip, cur);
+      await new Promise((r) => setTimeout(r, 800));
+      return send(res, 401, "application/json", '{"error":"token"}');
+    }
+    try {
+      return send(res, 200, "application/json; charset=utf-8", JSON.stringify(await collectForClaude(), null, 1));
+    } catch {
+      return send(res, 500, "application/json", '{"error":"read failed"}');
+    }
+  }
 
   if (url.pathname === "/login" && req.method === "POST") {
     const f = failures.get(ip);

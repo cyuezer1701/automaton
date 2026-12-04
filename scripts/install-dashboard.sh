@@ -34,6 +34,9 @@ umask 077
 if [ ! -s "$PWFILE" ]; then
   node -e 'const c=require("crypto"),a="abcdefghjkmnpqrstuvwxyz23456789";const g=()=>Array.from(c.randomBytes(4),b=>a[b%a.length]).join("");console.log(g()+"-"+g()+"-"+g()+"-"+g())' > "$PWFILE"
 fi
+if [ ! -s "$HOME_DIR/dashboard-api-token.txt" ]; then
+  node -e 'console.log(require("crypto").randomBytes(24).toString("hex"))' > "$HOME_DIR/dashboard-api-token.txt"
+fi
 if [ ! -s "$DIR/tls/cert.pem" ]; then
   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=automaton-dashboard" \
     -keyout "$DIR/tls/key.pem" -out "$DIR/tls/cert.pem" >/dev/null 2>&1
@@ -63,6 +66,18 @@ cat > /usr/local/bin/automaton-dashboard <<HELP
 IP=\$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I | cut -d' ' -f1)
 echo "Adresse:  https://\$IP:$PORT"
 echo "Passwort: \$(cat $PWFILE)"
+if [ "\$1" = "claude" ]; then
+  echo
+  echo "Zugang fuer Claude (nur lesen):"
+  echo "API:      https://\$(echo \$IP | tr . -).sslip.io:$PORT/api/claude"
+  echo "Token:    \$(cat $HOME_DIR/dashboard-api-token.txt)"
+  echo "Neuen Token machen (alter wird ungueltig): sudo automaton-dashboard neuer-token"
+fi
+if [ "\$1" = "neuer-token" ]; then
+  node -e 'console.log(require("crypto").randomBytes(24).toString("hex"))' > $HOME_DIR/dashboard-api-token.txt
+  chmod 600 $HOME_DIR/dashboard-api-token.txt
+  echo "Neuer Token: \$(cat $HOME_DIR/dashboard-api-token.txt)"
+fi
 HELP
 chmod 755 /usr/local/bin/automaton-dashboard
 
@@ -87,3 +102,4 @@ echo
 echo "Im Browser kommt beim ersten Mal eine Warnung (eigenes Zertifikat)."
 echo "Dort 'Erweitert' und dann 'Weiter zu ...' antippen."
 echo "Adresse und Passwort spaeter wieder anzeigen: sudo automaton-dashboard"
+echo "Zugang fuer Claude anzeigen: sudo automaton-dashboard claude"
