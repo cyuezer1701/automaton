@@ -142,6 +142,24 @@ Environment:
     process.exit(0);
   }
 
+  if (args.includes("--set-model")) {
+    // automaton --set-model <modelId>   (main model; low-compute/critical stay as they are)
+    const modelId = args[args.indexOf("--set-model") + 1];
+    const { STATIC_MODEL_BASELINE } = await import("./inference/types.js");
+    const known = STATIC_MODEL_BASELINE.map((m) => m.modelId);
+    const cfg = loadConfig();
+    if (!cfg || !modelId || !known.includes(modelId)) {
+      logger.error(`Usage: automaton --set-model <modelId>  (one of: ${known.join(", ")})`);
+      process.exit(1);
+    }
+    const { saveConfig } = await import("./config.js");
+    cfg.inferenceModel = modelId;
+    if (cfg.modelStrategy) cfg.modelStrategy.inferenceModel = modelId;
+    saveConfig(cfg);
+    logger.info(`Main model set: ${modelId}`);
+    process.exit(0);
+  }
+
   if (args.includes("--set-budget")) {
     // automaton --set-budget <budgetUsd> [dailyUsd] [--total]
     const i = args.indexOf("--set-budget");

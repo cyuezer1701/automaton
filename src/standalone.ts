@@ -166,7 +166,7 @@ export function standaloneModelStrategy(
 ): { inferenceModel: string; lowComputeModel: string; criticalModel: string } | undefined {
   if (keys.anthropicApiKey && !keys.openaiApiKey) {
     return {
-      inferenceModel: "claude-opus-5-5",
+      inferenceModel: "claude-sonnet-5-5",
       lowComputeModel: "claude-haiku-5-5",
       criticalModel: "claude-haiku-5-5",
     };

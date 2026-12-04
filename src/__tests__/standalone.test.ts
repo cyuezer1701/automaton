@@ -181,8 +181,8 @@ describe("Standalone with a Claude key", () => {
     const strategy = { ...DEFAULT_MODEL_STRATEGY_CONFIG, ...standaloneModelStrategy({ anthropicApiKey: "sk-ant-x" }) };
     const router = new InferenceRouter(db.raw, registry, new InferenceBudgetTracker(db.raw, strategy));
 
-    expect(router.selectModel("high", "agent_turn")?.modelId).toBe("claude-opus-5-5");
-    expect(router.selectModel("normal", "agent_turn")?.modelId).toBe("claude-opus-5-5");
+    expect(router.selectModel("high", "agent_turn")?.modelId).toBe("claude-sonnet-5-5");
+    expect(router.selectModel("normal", "agent_turn")?.modelId).toBe("claude-sonnet-5-5");
     expect(router.selectModel("low_compute", "agent_turn")?.modelId).toBe("claude-haiku-5-5");
     expect(router.selectModel("critical", "agent_turn")?.modelId).toBe("claude-haiku-5-5");
     expect(registry.get("gpt-5.2")?.enabled).toBe(false);
@@ -195,7 +195,7 @@ describe("Standalone with a Claude key", () => {
     registry.initialize();
     applyStandaloneModelAvailability(registry, { openaiApiKey: "sk-x" });
     expect(registry.get("gpt-5.2")?.enabled).toBe(true);
-    expect(registry.get("claude-opus-5-5")?.enabled).toBe(false);
+    expect(registry.get("claude-sonnet-5-5")?.enabled).toBe(false);
     expect(standaloneModelStrategy({ openaiApiKey: "sk-x" })).toBeUndefined();
   });
 
