@@ -34,6 +34,10 @@ umask 077
 if [ ! -s "$PWFILE" ]; then
   node -e 'const c=require("crypto"),a="abcdefghjkmnpqrstuvwxyz23456789";const g=()=>Array.from(c.randomBytes(4),b=>a[b%a.length]).join("");console.log(g()+"-"+g()+"-"+g()+"-"+g())' > "$PWFILE"
 fi
+if [ ! -e "$HOME_DIR/dashboard-exclude.txt" ]; then
+  # USDC from these addresses is not counted as revenue (one address per line).
+  printf '%s\n' "# Moneta test wallet (self-test payments)" "0xaA6FeFEeC2F0e88170Ef839CF5c8f00E28C95E62" > "$HOME_DIR/dashboard-exclude.txt"
+fi
 if [ ! -s "$HOME_DIR/dashboard-api-token.txt" ]; then
   node -e 'console.log(require("crypto").randomBytes(24).toString("hex"))' > "$HOME_DIR/dashboard-api-token.txt"
 fi

@@ -34,6 +34,9 @@ const PASSWORD_FILE =
   process.env.DASHBOARD_PASSWORD_FILE || path.join(HOME, "dashboard-password.txt");
 const TLS_DIR = process.env.DASHBOARD_TLS_DIR || "";
 const STATE_FILE = process.env.DASHBOARD_STATE_FILE || path.join(HOME, "dashboard-state.json");
+// Addresses whose USDC is not revenue (test wallets etc.), one 0x address per line.
+const EXCLUDE_FILE = process.env.DASHBOARD_EXCLUDE_FILE || path.join(HOME, "dashboard-exclude.txt");
+const REQUESTS_LOG = process.env.DASHBOARD_REQUESTS_LOG || "/root/moneta-api/requests.log";
 
 const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -340,6 +343,93 @@ function errorDe(e) {
   return "fehlgeschlagen";
 }
 
+
+function excludedSet(wallet) {
+  const set = new Set();
+  if (wallet) set.add(wallet.toLowerCase());
+  try {
+    for (const line of fs.readFileSync(EXCLUDE_FILE, "utf8").split("\n")) {
+      const m = line.trim().match(/^0x[0-9a-fA-F]{40}/);
+      if (m) set.add(m[0].toLowerCase());
+    }
+  } catch {}
+  return set;
+}
+
+/** Reads the API's request log (one JSON object per line), last ~5 MB only. */
+function readRequests() {
+  let text = "";
+  try {
+    const st = fs.statSync(REQUESTS_LOG);
+    const len = Math.min(st.size, 5 * 1024 * 1024);
+    const fd = fs.openSync(REQUESTS_LOG, "r");
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, st.size - len);
+    fs.closeSync(fd);
+    text = buf.toString("utf8");
+  } catch {
+    return null;
+  }
+  const rows = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim().startsWith("{")) continue;
+    try {
+      const r = JSON.parse(line);
+      const t = Date.parse(r.ts);
+      if (!Number.isFinite(t)) continue;
+      rows.push({
+        t,
+        endpoint: short(r.endpoint || r.path || "?", 60),
+        status: Number(r.status) || 0,
+        paid: r.paid === true,
+        usdc: Number(r.amountUsdc) || 0,
+        payer: typeof r.payer === "string" ? r.payer.toLowerCase() : null,
+        tx: typeof r.tx === "string" && /^0x[0-9a-fA-F]{64}$/.test(r.tx) ? r.tx : null,
+        ms: Number(r.ms) || 0,
+      });
+    } catch {}
+  }
+  rows.sort((a, b) => a.t - b.t);
+  return rows;
+}
+
+function apiStats(wallet) {
+  const rows = readRequests();
+  if (!rows) return null;
+  const internal = excludedSet(wallet);
+  const today = new Date().toISOString().slice(0, 10);
+  const month = today.slice(0, 7);
+  const day = (t) => new Date(t).toISOString().slice(0, 10);
+  const isCustomerPaid = (r) => r.paid && !(r.payer && internal.has(r.payer));
+  const out = { calls: { today: 0, month: 0 }, paid: { today: 0, month: 0 }, revenue: { today: 0, month: 0 }, endpoints: [], recent: [], byDay: {}, avgMs: 0 };
+  const ep = new Map();
+  let msSum = 0, msN = 0;
+  for (const r of rows) {
+    const d = day(r.t);
+    const b = (out.byDay[d] ||= { calls: 0, paid: 0, usdc: 0 });
+    b.calls++;
+    if (isCustomerPaid(r)) { b.paid++; b.usdc += r.usdc; }
+    if (d === today) { out.calls.today++; if (isCustomerPaid(r)) { out.paid.today++; out.revenue.today += r.usdc; } }
+    if (d.slice(0, 7) === month) {
+      out.calls.month++;
+      if (isCustomerPaid(r)) { out.paid.month++; out.revenue.month += r.usdc; }
+      const e = ep.get(r.endpoint) || { endpoint: r.endpoint, calls: 0, paid: 0, usdc: 0, errors: 0 };
+      e.calls++;
+      if (isCustomerPaid(r)) { e.paid++; e.usdc += r.usdc; }
+      if (r.status >= 500) e.errors++;
+      ep.set(r.endpoint, e);
+    }
+    if (r.ms) { msSum += r.ms; msN++; }
+  }
+  out.avgMs = msN ? Math.round(msSum / msN) : 0;
+  out.endpoints = [...ep.values()].sort((a, b) => b.usdc - a.usdc || b.calls - a.calls).slice(0, 12);
+  out.recent = rows.slice(-15).reverse().map((r) => ({
+    at: new Date(r.t).toISOString(), endpoint: r.endpoint, status: r.status, paid: r.paid,
+    internal: !!(r.payer && internal.has(r.payer)), usdc: r.usdc, tx: r.tx, ms: r.ms,
+  }));
+  return out;
+}
+
 // ─── Collect everything for the page ──────────────────────────
 
 const cents = (n) => Math.round(Number(n || 0));
@@ -353,6 +443,7 @@ async function collect() {
     now: new Date().toISOString(),
     name: config.name || "Agent",
     wallet,
+    config_creator: creator ? creator.toLowerCase() : null,
     model: config.inferenceModel || config.modelStrategy?.inferenceModel || null,
     service: await serviceActive(),
     since: await serviceSince(),
@@ -464,8 +555,12 @@ async function collect() {
     }
     const incoming = (scan.wallet === wallet ? scan.incoming : []) || [];
     const sum = (list) => list.reduce((a, x) => a + BigInt(x.units), 0n);
-    const earned = incoming.filter((x) => !x.fromCreator);
-    const fromYou = incoming.filter((x) => x.fromCreator);
+    const internal = excludedSet(wallet);
+    const kind = (x) =>
+      x.fromCreator || (creator && x.from.toLowerCase() === creator.toLowerCase()) ? "creator" : internal.has(x.from.toLowerCase()) ? "internal" : "customer";
+    const earned = incoming.filter((x) => kind(x) === "customer");
+    const fromYou = incoming.filter((x) => kind(x) === "creator");
+    const internalIn = incoming.filter((x) => kind(x) === "internal");
     const head = scan.head || null;
     data.chain = {
       usdc: chain.usdcUnits == null ? null : Number(chain.usdcUnits) / 1e6,
@@ -475,6 +570,7 @@ async function collect() {
       earnedUsdc: Number(sum(earned)) / 1e6,
       earnedCount: earned.length,
       fromYouUsdc: Number(sum(fromYou)) / 1e6,
+      internalUsdc: Number(sum(internalIn)) / 1e6,
       scanDone: head != null && scan.next > head - 50,
       scanProgress:
         head && scan.from != null ? Math.min(1, (scan.next - scan.from) / Math.max(1, head - scan.from)) : 0,
@@ -486,12 +582,16 @@ async function collect() {
         .map((x) => ({ usdc: Number(BigInt(x.units)) / 1e6, from: x.from, tx: x.tx })),
     };
   }
+  data.api = apiStats(wallet);
+  if (data.api) for (const h of data.history) { const b = data.api.byDay[h.d]; h.calls = b ? b.calls : 0; h.paidCalls = b ? b.paid : 0; }
+  if (data.api) delete data.api.byDay;
+
   // Earnings per day: block time estimated from the newest scanned block (Base: 2 s per block).
   if (scan.headTime && scan.head && data.chain.recentIncoming) {
     const byDay = new Map(data.history.map((h) => [h.d, h]));
     const today = new Date().toISOString().slice(0, 10);
     for (const x of scan.incoming || []) {
-      if (x.fromCreator) continue;
+      if (x.fromCreator || excludedSet(data.wallet).has(x.from.toLowerCase()) || (data.config_creator && x.from.toLowerCase() === data.config_creator)) continue;
       const d = new Date(scan.headTime - (scan.head - x.block) * 2000).toISOString().slice(0, 10);
       const usdc = Number(BigInt(x.units)) / 1e6;
       const h = byDay.get(d);
@@ -749,6 +849,12 @@ h1{font:700 28px/1.1 var(--display);margin:0;letter-spacing:-.02em}
 .act.bad .ico{background:rgba(255,93,93,.08);color:var(--red);border-color:rgba(255,93,93,.25)}.act .why{color:#ffb0a6}.act .det{color:var(--dim);font:11.5px var(--mono);margin-top:2px;word-break:break-word}
 .msg{margin:6px 0;padding:8px 10px;border-radius:10px;background:rgba(120,140,255,.08);border:1px solid rgba(120,140,255,.2);font-size:13px}
 .th{margin-top:6px}.th summary{color:var(--dim);font-size:12px}.th .txt{font-size:12.5px;color:var(--muted)}
+.apik{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}.apik>div{background:#0a0b0d;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.cols{display:grid;grid-template-columns:1.2fr 1fr;gap:18px;margin-top:14px}
+.calls>div{display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line);font-size:12.5px}.calls>div:first-child{border-top:0}
+.st{font:500 11px var(--mono);padding:2px 6px;border-radius:5px;background:var(--line)}.st.ok{background:var(--lime-dim);color:var(--lime)}.st.pay{background:rgba(255,181,71,.12);color:var(--amber)}.st.bad{background:rgba(255,93,93,.1);color:var(--red)}
+@media (max-width:1000px){.cols{grid-template-columns:1fr}}
+@media (max-width:560px){.apik{grid-template-columns:1fr 1fr}}
 .tool{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 11px var(--mono);border-radius:6px;padding:3px 7px;margin:2px 4px 2px 0;background:var(--lime-dim);color:var(--lime);border:1px solid rgba(198,255,61,.18)}
 .tool.err{background:rgba(255,93,93,.08);color:var(--red);border-color:rgba(255,93,93,.25)}
 .bars .row .chip{justify-self:start}.bars .row{display:grid;grid-template-columns:1fr auto;gap:8px;font-size:12.5px;margin-top:12px}
@@ -799,6 +905,11 @@ table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px}td,th{p
   <div class="panel"><div class="label">Budget-Auslastung</div><div class="rings" id="rings"></div></div>
   <div class="panel bars"><div class="label">Kosten nach Modell · Monat</div><div id="models"><div class="dim small" style="margin-top:12px">Noch keine Daten.</div></div></div>
  </div>
+</section>
+
+<section class="panel" id="apicard" style="margin-bottom:14px">
+ <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div class="label">API-Geschäft · Aufrufe &amp; Zahlungen</div><span class="chip" id="apinote">requests.log</span></div>
+ <div id="apibody"><div class="dim small" style="margin-top:12px">Noch kein Aufruf-Log vorhanden. Sobald die API Aufrufe protokolliert, erscheinen sie hier.</div></div>
 </section>
 
 <section class="g two">
@@ -862,7 +973,7 @@ function chart(d) {
   var tip = $("tip");
   function show(ev) { var r = svg.getBoundingClientRect(); var px = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left; var i = Math.floor((px - padL) / slot); if (i < 0 || i >= n) { hide(); return; }
     var x = H[i]; hl.setAttribute("x", padL + slot * i); hl.setAttribute("opacity", 1);
-    tip.innerHTML = '<div class="dim">' + x.d.slice(8, 10) + "." + x.d.slice(5, 7) + "." + x.d.slice(0, 4) + '</div><div><i class="sw" style="background:var(--lime)"></i>Umsatz <b>' + money(x.earnedUsdc) + '</b></div><div><i class="sw" style="background:var(--coral)"></i>KI-Kosten <b>' + usd(x.costCents) + "</b></div><div class=\\"dim\\">" + x.turns + " Denkschritte</div>";
+    tip.innerHTML = '<div class="dim">' + x.d.slice(8, 10) + "." + x.d.slice(5, 7) + "." + x.d.slice(0, 4) + '</div><div><i class="sw" style="background:var(--lime)"></i>Umsatz <b>' + money(x.earnedUsdc) + '</b></div><div><i class="sw" style="background:var(--coral)"></i>KI-Kosten <b>' + usd(x.costCents) + "</b></div><div class=\\"dim\\">" + (x.calls != null ? x.calls + " API-Aufrufe · " : "") + x.turns + " Denkschritte</div>";
     tip.style.left = Math.max(70, Math.min(r.width - 70, padL + slot * i + slot / 2)) + "px"; tip.style.top = padT + 10 + "px"; tip.style.opacity = 1; }
   function hide() { tip.style.opacity = 0; hl.setAttribute("opacity", 0); }
   svg.onmousemove = show; svg.ontouchstart = show; svg.ontouchmove = show; svg.onmouseleave = hide;
@@ -900,7 +1011,7 @@ function render(d) {
   var mp = mLimit ? sp.monthCents / mLimit : sp.budgetCents ? sp.totalCents / sp.budgetCents : 0;
   $("monthbar").style.width = Math.min(100, mp * 100) + "%"; $("monthbar").style.background = mp >= .9 ? "var(--red)" : mp >= .7 ? "var(--amber)" : "var(--lime)";
   $("usdc").textContent = c.usdc == null ? "–" : money(c.usdc);
-  $("eth").textContent = c.error ? c.error : c.eth == null ? "" : "USDC · " + Number(c.eth).toFixed(5) + " ETH für Gebühren" + (c.fromYouUsdc ? " · von dir eingezahlt " + money(c.fromYouUsdc) : "");
+  $("eth").textContent = c.error ? c.error : c.eth == null ? "" : "USDC · " + Number(c.eth).toFixed(5) + " ETH für Gebühren" + (c.fromYouUsdc ? " · von dir eingezahlt " + money(c.fromYouUsdc) : "") + (c.internalUsdc ? " · Tests " + money(c.internalUsdc) : "");
 
   $("state").innerHTML = '<span class="' + (st[1] === "live" ? "pos" : st[1] === "bad" ? "neg" : "") + '">' + esc(st[0]) + "</span>";
   $("statehint").textContent = on ? (sp.dailyLimitCents && sp.todayCents >= sp.dailyLimitCents ? "Tageslimit erreicht · pausiert bis morgen" : "letzter Schritt " + ago(d.lastTurnAt)) : "Dienst: " + d.service;
@@ -922,6 +1033,22 @@ function render(d) {
   if (d.models.length) { var mx = d.models[0].costCents || 1;
     $("models").innerHTML = d.models.map(function (m) { return '<div class="row"><span class="chip">' + esc(m.model) + '</span><span class="num">' + usd(m.costCents) + ' <span class="dim small">· ' + m.calls + "×</span></span><div class=\\"track\\"><i style=\\"width:" + Math.max(2, m.costCents / mx * 100) + '%"></i></div></div>'; }).join(""); }
 
+  var A = d.api;
+  if (A) {
+    $("apinote").textContent = "Ø " + A.avgMs + " ms Antwortzeit";
+    var eps = A.endpoints.length ? "<table><tr><th>Endpunkt</th><th>Aufrufe</th><th>bezahlt</th><th>Umsatz</th></tr>" + A.endpoints.map(function (e) { return '<tr><td><span class="chip">' + esc(e.endpoint) + "</span>" + (e.errors ? ' <span style="color:var(--red)">' + e.errors + " Fehler</span>" : "") + "</td><td>" + e.calls + "</td><td>" + e.paid + '</td><td class="num">' + money(e.usdc) + "</td></tr>"; }).join("") + "</table>" : '<div class="dim small" style="margin-top:10px">Diesen Monat noch keine Aufrufe.</div>';
+    var rec = A.recent.length ? A.recent.map(function (r) {
+      var cls = r.status >= 500 ? "bad" : r.status === 402 ? "pay" : r.status >= 200 && r.status < 300 ? "ok" : "";
+      return '<div><span class="st ' + cls + '">' + r.status + '</span><span class="chip">' + esc(r.endpoint) + '</span><span style="flex:1"></span>' +
+        (r.paid ? (r.internal ? '<span class="dim">Test</span>' : '<b class="pos">+' + money(r.usdc) + "</b>") : r.status === 402 ? '<span class="dim">Zahlung verlangt</span>' : "") +
+        (r.tx ? ' <a href="https://basescan.org/tx/' + esc(r.tx) + '" target="_blank" rel="noopener">Beleg</a>' : "") + ' <span class="dim">' + esc(ago(r.at)) + "</span></div>"; }).join("") : '<div class="dim">Noch keine Aufrufe.</div>';
+    $("apibody").innerHTML = '<div class="apik">' +
+      '<div><div class="label">Aufrufe heute</div><div class="num sm">' + A.calls.today + '</div><div class="dim small">' + A.calls.month + " diesen Monat</div></div>" +
+      '<div><div class="label">Bezahlt heute</div><div class="num sm">' + A.paid.today + '</div><div class="dim small">' + A.paid.month + " diesen Monat</div></div>" +
+      '<div><div class="label">API-Umsatz heute</div><div class="num sm pos">' + money(A.revenue.today) + "</div></div>" +
+      '<div><div class="label">API-Umsatz Monat</div><div class="num sm pos">' + money(A.revenue.month) + "</div></div></div>" +
+      '<div class="cols"><div><div class="label" style="margin-bottom:4px">Nach Endpunkt · Monat</div>' + eps + '</div><div><div class="label" style="margin-bottom:6px">Letzte Aufrufe</div><div class="calls">' + rec + "</div></div></div>";
+  }
   $("feedcount").textContent = d.turns.length + " letzte Schritte";
   var openT = {}; Array.prototype.forEach.call(document.querySelectorAll("#feed details[open]"), function (x) { openT[x.getAttribute("data-t")] = 1; });
   $("feed").innerHTML = d.turns.length ? d.turns.map(function (t, i) {
