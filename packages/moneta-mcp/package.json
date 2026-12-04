@@ -1,0 +1,25 @@
+{
+  "name": "moneta-x402-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that gives AI agents pay-per-call tools (wallet risk check, web page to text, PDF to text, CSV to JSON, Markdown to HTML) paid in USDC on Base via x402.",
+  "type": "module",
+  "bin": { "moneta-x402-mcp": "dist/index.js" },
+  "main": "dist/index.js",
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test dist/*.test.js"
+  },
+  "keywords": ["mcp", "x402", "ai-agent", "usdc", "base", "wallet-check", "erc-8004"],
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "viem": "2.58.10",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "22.20.7"
+  }
+}
