@@ -55,6 +55,8 @@ import {
   applyStandaloneModelAvailability,
   getBaseEthBalance,
   standaloneStatusNotes,
+  getTodayInferenceSpendCents,
+  nextUtcMidnight,
 } from "../standalone.js";
 import { MemoryRetriever } from "../memory/retrieval.js";
 import { MemoryIngestionPipeline } from "../memory/ingestion.js";
@@ -415,6 +417,24 @@ export async function runAgentLoop(
         onStateChange?.("sleeping");
         running = false;
         break;
+      }
+
+      // Standalone mode: daily AI limit (UTC day). Sleep until midnight UTC; inbox stays unread.
+      const dailyLimit = config.treasuryPolicy?.maxInferenceDailyCents ?? 0;
+      if (standalone && dailyLimit > 0) {
+        const today = getTodayInferenceSpendCents(db.raw);
+        if (today >= dailyLimit) {
+          const until = nextUtcMidnight();
+          log(
+            config,
+            `[BUDGET] Daily AI limit reached ($${(today / 100).toFixed(2)} of $${(dailyLimit / 100).toFixed(2)}). Sleeping until ${until}.`,
+          );
+          db.setKV("sleep_until", until);
+          db.setAgentState("sleeping");
+          onStateChange?.("sleeping");
+          running = false;
+          break;
+        }
       }
 
       // Check for unprocessed inbox messages using the state machine:

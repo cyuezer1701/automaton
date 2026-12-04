@@ -287,6 +287,31 @@ describe("Standalone status notes", () => {
   });
 });
 
+describe("Daily limit", () => {
+  let db: AutomatonDatabase;
+  beforeEach(() => {
+    db = createTestDb();
+  });
+  afterEach(() => {
+    db.close();
+  });
+
+  it("agent loop sleeps until midnight UTC when today's spend reaches the daily limit", async () => {
+    const config = createTestConfig({ standalone: true, standaloneBudgetCents: 10000 });
+    config.treasuryPolicy = { ...(config.treasuryPolicy as any), maxInferenceDailyCents: 100 };
+    const conway = createStandaloneClient({ local: new MockConwayClient(), db: db.raw, budgetCents: 10000 });
+    recordSpend(db, 150);
+    const inference = new MockInferenceClient([noToolResponse("should not run")]);
+    const chatSpy = vi.spyOn(inference, "chat");
+    await runAgentLoop({ identity: createTestIdentity(), config, db, conway, inference });
+    expect(db.getAgentState()).toBe("sleeping");
+    expect(chatSpy).not.toHaveBeenCalled();
+    const { nextUtcMidnight } = await import("../standalone.js");
+    expect(db.getKV("sleep_until")).toBe(nextUtcMidnight());
+    expect(nextUtcMidnight(new Date("2026-12-31T23:00:00Z"))).toBe("2027-01-01T00:00:00.000Z");
+  });
+});
+
 describe("Monthly budget", () => {
   let db: AutomatonDatabase;
   beforeEach(() => {

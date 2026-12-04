@@ -83,6 +83,18 @@ export function getTotalInferenceSpendCents(db: BetterSqlite3.Database, since?: 
   }
 }
 
+/** Start of the next UTC day as an ISO string. */
+export function nextUtcMidnight(now: Date = new Date()): string {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  return d.toISOString();
+}
+
+/** Inference spend today (UTC), in cents. */
+export function getTodayInferenceSpendCents(db: BetterSqlite3.Database, now: Date = new Date()): number {
+  const day = now.toISOString().slice(0, 10);
+  return getTotalInferenceSpendCents(db, `${day} 00:00:00`);
+}
+
 /** Remaining budget in cents (this month's when monthly). Never negative. */
 export function getRemainingBudgetCents(
   db: BetterSqlite3.Database,
