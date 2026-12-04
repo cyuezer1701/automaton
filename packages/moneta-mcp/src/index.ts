@@ -35,7 +35,11 @@ server.tool(
   "wallet_check",
   "Risk check for a Base (EVM) address: ETH/USDC balance, tx count, contract or not, and risk flags (OFAC sanctioned, honeypot-suspect token, brand-new wallet) with a 0-100 score. Use before sending funds or trading a token. Costs about 0.005 USDC.",
   { address: z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("0x address on Base") },
-  async ({ address }) => call("GET", "/v1/wallet-check", { address }),
+  async ({ address }) => {
+    const r = await call("GET", "/v1/wallet-check", { address });
+    if (r.isError && r.content[0].text.includes('"status": 404')) return call("GET", "/v1/wallet", { address });
+    return r;
+  },
 );
 
 server.tool(
