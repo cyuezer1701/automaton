@@ -118,7 +118,9 @@ if [ "${HTTPS:-1}" = "1" ] && [ -n "$PUBLIC_IP" ]; then
       rm -rf "$TMP"
     fi
     if [ -x /usr/local/bin/caddy ]; then
-      mkdir -p /etc/caddy-dashboard /var/lib/caddy-dashboard
+      mkdir -p /etc/caddy-dashboard/sites /var/lib/caddy-dashboard
+      # Other services can add their own site blocks here; this installer never touches them.
+      [ -e /etc/caddy-dashboard/sites/00-keep.caddy ] || echo "# extra Caddy site blocks go into this folder" > /etc/caddy-dashboard/sites/00-keep.caddy
       cat > /etc/caddy-dashboard/Caddyfile <<CADDY
 {
 	auto_https disable_redirects
@@ -126,6 +128,8 @@ if [ "${HTTPS:-1}" = "1" ] && [ -n "$PUBLIC_IP" ]; then
 		disable_http_challenge
 	}
 }
+
+import /etc/caddy-dashboard/sites/*.caddy
 
 $HOSTNAME_SSLIP {
 	reverse_proxy https://127.0.0.1:$PORT {
