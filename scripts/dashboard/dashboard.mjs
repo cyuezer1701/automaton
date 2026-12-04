@@ -961,7 +961,11 @@ load(); setInterval(load, 30000);
 
 async function handle(req, res) {
   const url = new URL(req.url, "http://x");
-  const ip = req.socket.remoteAddress || "?";
+  let ip = req.socket.remoteAddress || "?";
+  // Behind the local HTTPS front (Caddy) the real client is in X-Forwarded-For.
+  if (/^(::ffff:)?127\.0\.0\.1$|^::1$/.test(ip) && req.headers["x-forwarded-for"]) {
+    ip = String(req.headers["x-forwarded-for"]).split(",")[0].trim();
+  }
 
   if (url.pathname === "/api/claude") {
     const f = failures.get(ip);
