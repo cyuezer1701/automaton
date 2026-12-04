@@ -64,6 +64,7 @@ Sovereign AI Agent Runtime
 Usage:
   automaton --run          Start the automaton (first run triggers setup wizard)
   automaton --setup        Re-run the interactive setup wizard
+  automaton --setup-standalone <file.json>  Non-interactive setup without Conway Cloud
   automaton --configure    Edit configuration (providers, model, treasury, general)
   automaton --pick-model   Interactively pick the active inference model
   automaton --init         Initialize wallet and config directory
@@ -120,6 +121,23 @@ Environment:
   if (args.includes("--setup")) {
     const { runSetupWizard } = await import("./setup/wizard.js");
     await runSetupWizard();
+    process.exit(0);
+  }
+
+  if (args.includes("--setup-standalone")) {
+    const settingsPath = args[args.indexOf("--setup-standalone") + 1];
+    if (!settingsPath) {
+      logger.error("Usage: automaton --setup-standalone <settings.json>");
+      process.exit(1);
+    }
+    try {
+      const { runStandaloneSetup } = await import("./setup/standalone-setup.js");
+      const { walletAddress } = await runStandaloneSetup(settingsPath);
+      logger.info(`Standalone setup done. Agent wallet: ${walletAddress}`);
+    } catch (err: any) {
+      logger.error(`Standalone setup failed: ${err.message}`);
+      process.exit(1);
+    }
     process.exit(0);
   }
 

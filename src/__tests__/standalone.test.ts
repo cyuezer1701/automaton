@@ -133,3 +133,27 @@ describe("Standalone mode", () => {
     }
   });
 });
+
+describe("Standalone settings validation", () => {
+  const base = {
+    name: "Moneta",
+    genesisPrompt: "Build a small paid API.",
+    creatorAddress: "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd",
+    openaiApiKey: "sk-test",
+    budgetCents: 1000,
+  };
+
+  it("accepts valid settings", async () => {
+    const { validateStandaloneSettings } = await import("../setup/standalone-setup.js");
+    const s = validateStandaloneSettings(base);
+    expect(s.budgetCents).toBe(1000);
+    expect(s.maxInferenceDailyCents).toBeUndefined();
+  });
+
+  it("rejects missing key, bad address and zero budget", async () => {
+    const { validateStandaloneSettings } = await import("../setup/standalone-setup.js");
+    expect(() => validateStandaloneSettings({ ...base, openaiApiKey: "" })).toThrow(/openaiApiKey/);
+    expect(() => validateStandaloneSettings({ ...base, creatorAddress: "0x123" })).toThrow(/creatorAddress/);
+    expect(() => validateStandaloneSettings({ ...base, budgetCents: 0 })).toThrow(/budgetCents/);
+  });
+});
