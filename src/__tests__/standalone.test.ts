@@ -273,6 +273,20 @@ describe("Anthropic tool_use / tool_result pairing", () => {
   });
 });
 
+describe("Standalone status notes", () => {
+  it("explains credits and nudges registration only with enough ETH", async () => {
+    const { standaloneStatusNotes } = await import("../standalone.js");
+    const poor = standaloneStatusNotes({ monthly: true, ethBalance: 0, registered: false });
+    expect(poor).toContain("not a deposit");
+    expect(poor).not.toContain("register_erc8004");
+    const funded = standaloneStatusNotes({ monthly: true, ethBalance: 0.001, registered: false, publicHost: "1.2.3.4" });
+    expect(funded).toContain("register_erc8004");
+    expect(funded).toContain("http://1.2.3.4:<port>");
+    const done = standaloneStatusNotes({ monthly: true, ethBalance: 0.001, registered: true });
+    expect(done).not.toContain("register_erc8004");
+  });
+});
+
 describe("Monthly budget", () => {
   let db: AutomatonDatabase;
   beforeEach(() => {

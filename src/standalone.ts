@@ -173,3 +173,62 @@ export function standaloneModelStrategy(
   }
   return undefined;
 }
+
+// ── Status notes for the system prompt ───────────────────────────
+
+/** ETH needed on Base before we suggest ERC-8004 registration (about 0.0002 ETH). */
+export const REGISTRATION_MIN_ETH = 0.0002;
+
+let _ethCache: { address: string; at: number; eth: number } | undefined;
+
+/** ETH balance on Base mainnet, cached for 10 minutes. Returns undefined when the RPC fails. */
+export async function getBaseEthBalance(address: string, rpcUrl?: string): Promise<number | undefined> {
+  const now = Date.now();
+  if (_ethCache && _ethCache.address === address && now - _ethCache.at < 10 * 60_000) {
+    return _ethCache.eth;
+  }
+  try {
+    const { createPublicClient, http, formatEther } = await import("viem");
+    const { base } = await import("viem/chains");
+    const client = createPublicClient({
+      chain: base,
+      transport: http(rpcUrl || process.env.AUTOMATON_RPC_URL || undefined),
+    });
+    const wei = await client.getBalance({ address: address as `0x${string}` });
+    const eth = Number(formatEther(wei));
+    _ethCache = { address, at: now, eth };
+    return eth;
+  } catch {
+    return _ethCache?.address === address ? _ethCache.eth : undefined;
+  }
+}
+
+/** Explains standalone money facts to the agent; adds a registration nudge when it can afford it. */
+export function standaloneStatusNotes(params: {
+  monthly: boolean;
+  ethBalance?: number;
+  registered: boolean;
+  publicHost?: string;
+}): string {
+  const lines = [
+    "--- STANDALONE NOTES ---",
+    `"Credits" here are your ${params.monthly ? "monthly " : ""}AI budget, paid by your creator through their own API key. ` +
+      "They are not money in your wallet, and a rise in credits is not a deposit or a payment to you" +
+      (params.monthly ? " (the budget renews on the 1st of each month or when your creator changes it)." : "."),
+    "Real money is only what arrives in your wallet on Base (USDC from customers, ETH for gas).",
+  ];
+  if (params.ethBalance !== undefined) {
+    lines.push(`ETH on Base (for gas): ${params.ethBalance.toFixed(6)} ETH`);
+  }
+  if (!params.registered && params.ethBalance !== undefined && params.ethBalance >= REGISTRATION_MIN_ETH) {
+    lines.push(
+      "You are not in the ERC-8004 agent registry yet, and you now have enough ETH for gas. " +
+        "As soon as your paid API is publicly reachable" +
+        (params.publicHost ? ` (at http://${params.publicHost}:<port>)` : "") +
+        ", serve your agent card as JSON from that API, then call register_erc8004 once with that URL " +
+        "so other agents can find you. Register only once; later use update_agent_card.",
+    );
+  }
+  lines.push("--- END STANDALONE NOTES ---");
+  return lines.join("\n");
+}
