@@ -745,6 +745,11 @@ async function collectForClaude() {
           costCents: r.cost_cents,
         };
       });
+      data.inbox = q(db, "SELECT * FROM inbox_messages ORDER BY received_at DESC LIMIT 20").map((m) => ({
+        id: m.id, from: m.from_address, receivedAt: m.received_at, processedAt: m.processed_at, status: m.status,
+        retries: m.retry_count, content: cut(m.content, 800),
+      }));
+      data.wakeEvents = q(db, "SELECT * FROM wake_events ORDER BY rowid DESC LIMIT 15").map((w) => JSON.parse(scrub(JSON.stringify(w))));
       data.heartbeats = q(db, "SELECT name, schedule, task, enabled, last_run, next_run FROM heartbeat_entries");
       data.goals = q(db, "SELECT * FROM goals ORDER BY rowid DESC LIMIT 20").map((g) => JSON.parse(scrub(JSON.stringify(g))));
     } finally {
