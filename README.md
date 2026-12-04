@@ -46,6 +46,7 @@ Conway Cloud is closed to new users. Standalone mode runs the automaton on any L
 
 - Interactive: `node dist/index.js --run` and answer "Y" to standalone mode.
 - Non-interactive: `node dist/index.js --setup-standalone settings.json` (see `src/setup/standalone-setup.ts`).
+- Existing server: `curl -fsSL https://raw.githubusercontent.com/cyuezer1701/automaton/claude/standalone-mode/scripts/install-standalone.sh | sudo sh` (asks for wallet, key and budget).
 - One-paste server setup: fill in `scripts/cloud-init-standalone.yaml` and paste it into your cloud provider's "cloud config" / "user data" field.
 
 ## How It Works
