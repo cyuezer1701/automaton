@@ -758,6 +758,11 @@ async function collectForClaude() {
       } catch {}
     }
   }
+  const reqs = readRequests();
+  if (reqs) data.rawRequests = reqs.slice(-40).reverse().map((r) => ({
+    ts: new Date(r.t).toISOString(), endpoint: r.endpoint, status: r.status, paid: r.paid, usdc: r.usdc, payer: r.payer, tx: r.tx, ms: r.ms,
+    ip: r.ip ? whoCalled(r.ip, "", null).label.replace(/^\? · /, "") : null, ua: r.ua,
+  }));
   data.journal = await journal(120);
   delete data.turns;
   return data;
