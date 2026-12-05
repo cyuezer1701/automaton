@@ -2869,6 +2869,13 @@ Model: ${ctx.inference.getDefaultModel()}
         // Only 1 goal at a time — the orchestrator processes goals sequentially.
         if (activeGoals.length >= 1) {
           const current = activeGoals[0];
+          if (isStandalone(ctx.config)) {
+            return (
+              `BLOCKED: one goal at a time. Workers are already on "${current.title}" (id: ${current.id}).\n` +
+              `Do not wait and do not sleep: keep working yourself on something else that brings revenue ` +
+              `(exec, write_file, your API, TODO-CAN texts). Create the next goal once this one is done (list_goals, at most once every few turns).`
+            );
+          }
           return (
             `BLOCKED: A goal is already being processed by the orchestrator and worker agents:\n` +
             `"${current.title}" (id: ${current.id})\n\n` +

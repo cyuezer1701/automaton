@@ -814,7 +814,11 @@ export async function runAgentLoop(
       const blockedGoalCall = turn.toolCalls.find(
         (tc) => tc.name === "create_goal" && tc.result?.includes("BLOCKED"),
       );
-      if (blockedGoalCall) {
+      if (blockedGoalCall && standalone) {
+        // Standalone: never sleep here. The orchestrator only ticks while this
+        // loop runs, so sleeping would also stop the workers' goal.
+        log(config, "[LOOP] create_goal BLOCKED — standalone keeps working (no backoff).");
+      } else if (blockedGoalCall) {
         // Exponential backoff: 2min → 4min → 8min → cap at 10min
         const prevBackoff = parseInt(db.getKV("blocked_goal_backoff") || "0", 10);
         const backoffMs = Math.min(
