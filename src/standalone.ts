@@ -228,6 +228,8 @@ export function standaloneStatusNotes(params: {
       "They are not money in your wallet, and a rise in credits is not a deposit or a payment to you" +
       (params.monthly ? " (the budget renews on the 1st of each month or when your creator changes it)." : "."),
     "Real money is only what arrives in your wallet on Base (USDC from customers, ETH for gas).",
+    "Trading is allowed ONLY as paper trading (paper_prices, paper_trade, paper_portfolio: play money, live prices). " +
+      "Never trade or swap real tokens and never move wallet funds for trading; your creator has not allowed it.",
   ];
   if (params.ethBalance !== undefined) {
     lines.push(`ETH on Base (for gas): ${params.ethBalance.toFixed(6)} ETH`);

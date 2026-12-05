@@ -71,6 +71,7 @@ Usage:
   automaton --init         Initialize wallet and config directory
   automaton --provision    Provision Conway API key via SIWE
   automaton --status       Show current automaton status
+  automaton --paper        Show the paper-trading (play money) portfolio
   automaton --version      Show version
   automaton --help         Show this help
 
@@ -163,6 +164,27 @@ Environment:
     insertWakeEvent(mdb.raw, "creator", "message from creator");
     mdb.close();
     logger.info("Message delivered. The agent reads it within about a minute.");
+    process.exit(0);
+  }
+
+  if (args.includes("--paper")) {
+    // automaton --paper   (shows the play-money portfolio and the last trades)
+    const cfg = loadConfig();
+    if (!cfg) {
+      logger.error("Usage: automaton --paper  (needs an existing setup)");
+      process.exit(1);
+    }
+    const { paperSummary, formatPaperSummary, recentPaperTrades } = await import("./paper-trading.js");
+    const { getTotalInferenceSpendCents } = await import("./standalone.js");
+    const pdb = createDatabase(resolvePath(cfg.dbPath));
+    const summary = await paperSummary(pdb.raw);
+    console.log(formatPaperSummary(summary));
+    if (summary) {
+      const ai = getTotalInferenceSpendCents(pdb.raw, summary.startedAt) / 100;
+      console.log(`Real AI cost since start (all work, not only trading): $${ai.toFixed(2)}`);
+    }
+    console.log("\nLast trades:\n" + recentPaperTrades(pdb.raw, 15));
+    pdb.close();
     process.exit(0);
   }
 

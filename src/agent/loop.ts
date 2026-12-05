@@ -28,6 +28,7 @@ import { DEFAULT_MODEL_STRATEGY_CONFIG } from "../types.js";
 import type { PolicyEngine } from "./policy-engine.js";
 import { buildSystemPrompt, buildWakeupPrompt } from "./system-prompt.js";
 import { buildContextMessages, trimContext } from "./context.js";
+import { createPaperTradingTools } from "../paper-trading.js";
 import {
   createBuiltinTools,
   loadInstalledTools,
@@ -110,7 +111,8 @@ export async function runAgentLoop(
     (t) => !standalone || !STANDALONE_DISABLED_TOOLS.has(t.name),
   );
   const installedTools = loadInstalledTools(db);
-  const tools = [...builtinTools, ...installedTools];
+  const paperTools = standalone ? createPaperTradingTools() : [];
+  const tools = [...builtinTools, ...paperTools, ...installedTools];
   const toolContext: ToolContext = {
     identity,
     config,

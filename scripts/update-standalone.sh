@@ -6,7 +6,7 @@
 #   curl -fsSL .../update-standalone.sh | sudo BUDGET=100 DAILY=3 sh
 set -e
 DIR="/opt/automaton"
-BRANCH="claude/standalone-mode"
+BRANCH="${BRANCH:-claude/standalone-mode}"
 
 if [ "$(id -u)" != "0" ]; then
   echo "Please run with sudo." >&2
