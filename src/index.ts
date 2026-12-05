@@ -166,6 +166,30 @@ Environment:
     process.exit(0);
   }
 
+  if (args.includes("--set-workers") || args.includes("--set-max-sleep")) {
+    // automaton --set-workers <n>       (max parallel worker agents, 0 = none)
+    // automaton --set-max-sleep <sec>   (standalone: longest sleep the agent may choose)
+    const cfg = loadConfig();
+    const num = (flag: string) => {
+      if (!args.includes(flag)) return undefined;
+      const n = parseInt(args[args.indexOf(flag) + 1] ?? "", 10);
+      return Number.isFinite(n) && n >= 0 ? n : NaN;
+    };
+    const workers = num("--set-workers");
+    const maxSleep = num("--set-max-sleep");
+    if (!cfg || Number.isNaN(workers) || Number.isNaN(maxSleep)) {
+      logger.error("Usage: automaton --set-workers <n> | --set-max-sleep <seconds>  (needs an existing setup)");
+      process.exit(1);
+    }
+    const { saveConfig } = await import("./config.js");
+    if (workers !== undefined) cfg.maxChildren = Math.min(workers, 10);
+    if (maxSleep !== undefined) cfg.standaloneMaxSleepSeconds = Math.max(30, maxSleep);
+    saveConfig(cfg);
+    if (workers !== undefined) logger.info(`Max worker agents: ${cfg.maxChildren}`);
+    if (maxSleep !== undefined) logger.info(`Max sleep: ${cfg.standaloneMaxSleepSeconds}s`);
+    process.exit(0);
+  }
+
   if (args.includes("--set-model")) {
     // automaton --set-model <modelId>   (main model; low-compute/critical stay as they are)
     const modelId = args[args.indexOf("--set-model") + 1];

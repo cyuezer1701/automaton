@@ -35,6 +35,14 @@ fi
 if [ -n "$BUDGET" ]; then
   HOME=/root node dist/index.js --set-budget "$BUDGET" ${DAILY:-} 2>&1 | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const l of d.split("\n")){try{console.log(JSON.parse(l).message)}catch{if(l)console.log(l)}}})'
 fi
+
+# Optional: WORKERS=<n> (parallel worker agents) and MAXSLEEP=<seconds> (longest self-chosen sleep).
+if [ -n "$WORKERS" ]; then
+  HOME=/root node dist/index.js --set-workers "$WORKERS" 2>&1 | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const l of d.split("\n")){try{console.log(JSON.parse(l).message)}catch{if(l)console.log(l)}}})'
+fi
+if [ -n "$MAXSLEEP" ]; then
+  HOME=/root node dist/index.js --set-max-sleep "$MAXSLEEP" 2>&1 | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const l of d.split("\n")){try{console.log(JSON.parse(l).message)}catch{if(l)console.log(l)}}})'
+fi
 systemctl restart automaton
 echo
 echo "Updated and restarted. Check with: automaton-status"

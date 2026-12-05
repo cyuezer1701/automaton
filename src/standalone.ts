@@ -224,6 +224,7 @@ export function standaloneStatusNotes(params: {
   ethBalance?: number;
   registered: boolean;
   publicHost?: string;
+  maxWorkers?: number;
 }): string {
   const lines = [
     "--- STANDALONE NOTES ---",
@@ -232,6 +233,13 @@ export function standaloneStatusNotes(params: {
       (params.monthly ? " (the budget renews on the 1st of each month or when your creator changes it)." : "."),
     "Real money is only what arrives in your wallet on Base (USDC from customers, ETH for gas).",
   ];
+  if (params.maxWorkers && params.maxWorkers > 0) {
+    lines.push(
+      `Workers: you may run up to ${params.maxWorkers} worker agents in parallel. Use create_goal with a clear goal; ` +
+        "the orchestrator plans it and local workers on this server do the tasks (spawn_child and sandboxes are not available here). " +
+        "Workers spend the same AI budget as you, so give them concrete, revenue-focused goals and check list_goals.",
+    );
+  }
   if (params.ethBalance !== undefined) {
     lines.push(`ETH on Base (for gas): ${params.ethBalance.toFixed(6)} ETH`);
   }

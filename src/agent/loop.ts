@@ -56,6 +56,7 @@ import {
   getBaseEthBalance,
   standaloneStatusNotes,
   getTodayInferenceSpendCents,
+  getRemainingBudgetCents,
   nextUtcMidnight,
 } from "../standalone.js";
 import { MemoryRetriever } from "../memory/retrieval.js";
@@ -68,6 +69,7 @@ import { PlanModeController } from "../orchestration/plan-mode.js";
 import { generateTodoMd, injectTodoContext } from "../orchestration/attention.js";
 import { ColonyMessaging, LocalDBTransport } from "../orchestration/messaging.js";
 import { LocalWorkerPool } from "../orchestration/local-worker.js";
+import { createStandaloneUnifiedInference } from "./standalone-unified-inference.js";
 import { SimpleAgentTracker, SimpleFundingProtocol } from "../orchestration/simple-tracker.js";
 import { HarnessRegistry } from "./harness-registry.js";
 import { createWorkerInferenceBridge } from "./worker-inference-bridge.js";
@@ -182,7 +184,21 @@ export async function runAgentLoop(
         registry.overrideBaseUrl("openai", process.env.OPENAI_BASE_URL);
       }
 
-      const unifiedInference = new UnifiedInferenceClient(registry);
+      // Standalone: the provider registry has no key for the creator's Claude
+      // account, so planner and workers go through the same router + client as
+      // the main loop. That way every worker call lands in inference_costs and
+      // counts against the daily and monthly budget.
+      const unifiedInference = standalone
+        ? createStandaloneUnifiedInference(inferenceRouter, inference, () => {
+            const daily = config.treasuryPolicy?.maxInferenceDailyCents ?? 0;
+            if (daily > 0 && getTodayInferenceSpendCents(db.raw) >= daily) return "daily limit reached";
+            const total = config.standaloneBudgetCents ?? 0;
+            if (total > 0 && getRemainingBudgetCents(db.raw, total, config.standaloneBudgetMonthly === true) <= 0) {
+              return "budget used up";
+            }
+            return null;
+          })
+        : new UnifiedInferenceClient(registry);
       const agentTracker = new SimpleAgentTracker(db);
       const funding = new SimpleFundingProtocol(conway, identity, db);
       const messaging = new ColonyMessaging(
@@ -234,6 +250,18 @@ export async function runAgentLoop(
         config: {
           ...config,
           spawnAgent: async (task: any) => {
+            // Standalone: no Conway sandboxes (and no USDC top-ups), local workers only.
+            if (standalone) {
+              try {
+                return initializedWorkerPool.spawn(task);
+              } catch (localError) {
+                logger.warn("Failed to spawn local worker", {
+                  taskId: task.id,
+                  error: localError instanceof Error ? localError.message : String(localError),
+                });
+                return null;
+              }
+            }
             // Try Conway sandbox spawn first (production)
             try {
               const { generateGenesisConfig } = await import("../replication/genesis.js");
@@ -568,6 +596,7 @@ export async function runAgentLoop(
           ethBalance,
           registered,
           publicHost: config.publicHost,
+          maxWorkers: config.maxChildren,
         });
       }
       const systemPrompt = buildSystemPrompt({
