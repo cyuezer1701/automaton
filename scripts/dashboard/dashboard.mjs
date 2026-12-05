@@ -37,6 +37,7 @@ const STATE_FILE = process.env.DASHBOARD_STATE_FILE || path.join(HOME, "dashboar
 // Addresses whose USDC is not revenue (test wallets etc.), one 0x address per line.
 const EXCLUDE_FILE = process.env.DASHBOARD_EXCLUDE_FILE || path.join(HOME, "dashboard-exclude.txt");
 const REQUESTS_LOG = process.env.DASHBOARD_REQUESTS_LOG || "/root/moneta-api/requests.log";
+const BUSINESSES_FILE = process.env.DASHBOARD_BUSINESSES_FILE || "/root/moneta-api/businesses.json";
 
 const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -357,6 +358,44 @@ function excludedSet(wallet) {
 }
 
 
+
+/** Moneta's own list of businesses (maintained by the agent). Tolerant of missing/broken files. */
+function readBusinesses() {
+  let raw;
+  try {
+    const st = fs.statSync(BUSINESSES_FILE);
+    if (st.size > 512 * 1024) return { error: "Datei zu groß" };
+    raw = JSON.parse(fs.readFileSync(BUSINESSES_FILE, "utf8"));
+  } catch (e) {
+    return e && e.code === "ENOENT" ? null : { error: "Datei nicht lesbar" };
+  }
+  const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const str = (v, n) => (v == null ? "" : short(String(v), n));
+  const list = Array.isArray(raw && raw.businesses) ? raw.businesses : [];
+  const businesses = list.slice(0, 30).map((b) => {
+    const kpis = {};
+    if (b && typeof b.kpis === "object" && b.kpis) {
+      for (const [k, v] of Object.entries(b.kpis).slice(0, 8)) {
+        kpis[str(k, 30)] = typeof v === "number" ? v : str(v, 60);
+      }
+    }
+    return {
+      id: str(b && b.id, 40),
+      name: str(b && (b.name || b.id), 60),
+      type: str(b && b.type, 20),
+      status: str(b && b.status, 20),
+      started: str(b && b.started, 30),
+      url: typeof (b && b.url) === "string" && /^https?:\/\//.test(b.url) ? str(b.url, 200) : "",
+      revenueUsd: num(b && b.revenueUsd),
+      costUsd: num(b && b.costUsd),
+      kpis,
+      notes: str(b && b.notes, 300),
+    };
+  });
+  const log = (Array.isArray(raw && raw.log) ? raw.log : []).slice(-15).reverse().map((l) => ({ ts: str(l && l.ts, 30), text: str(l && l.text, 300) }));
+  return { updated: str(raw && raw.updated, 30), businesses, log };
+}
+
 /** Short German label for who made a call, from IP and User-Agent. */
 function whoCalled(ip, ua, ownIp) {
   const u = String(ua || "");
@@ -603,6 +642,7 @@ async function collect() {
         .map((x) => ({ usdc: Number(BigInt(x.units)) / 1e6, from: x.from, tx: x.tx })),
     };
   }
+  data.businesses = readBusinesses();
   data.api = apiStats(wallet);
   if (data.api) for (const h of data.history) { const b = data.api.byDay[h.d]; h.calls = b ? b.calls : 0; h.paidCalls = b ? b.paid : 0; }
   if (data.api) delete data.api.byDay;
@@ -886,6 +926,11 @@ h1{font:700 28px/1.1 var(--display);margin:0;letter-spacing:-.02em}
 .st{font:500 11px var(--mono);padding:2px 6px;border-radius:5px;background:var(--line)}.st.ok{background:var(--lime-dim);color:var(--lime)}.st.pay{background:rgba(255,181,71,.12);color:var(--amber)}.st.bad{background:rgba(255,93,93,.1);color:var(--red)}
 @media (max-width:1000px){.cols{grid-template-columns:1fr}}
 @media (max-width:560px){.apik{grid-template-columns:1fr 1fr}}
+.biz{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:14px}
+.biz>div{background:#0a0b0d;border:1px solid var(--line);border-radius:14px;padding:14px}
+.bst{font:600 10.5px var(--body);letter-spacing:.08em;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:var(--line);color:var(--muted)}
+.bst.live{background:var(--lime-dim);color:var(--lime)}.bst.testing{background:rgba(255,181,71,.12);color:var(--amber)}.bst.stopped{background:rgba(255,93,93,.1);color:var(--red)}
+.kv{display:flex;justify-content:space-between;font-size:12.5px;padding:3px 0;border-top:1px solid var(--line)}
 .tool{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 11px var(--mono);border-radius:6px;padding:3px 7px;margin:2px 4px 2px 0;background:var(--lime-dim);color:var(--lime);border:1px solid rgba(198,255,61,.18)}
 .tool.err{background:rgba(255,93,93,.08);color:var(--red);border-color:rgba(255,93,93,.25)}
 .bars .row .chip{justify-self:start}.bars .row{display:grid;grid-template-columns:1fr auto;gap:8px;font-size:12.5px;margin-top:12px}
@@ -936,6 +981,11 @@ table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px}td,th{p
   <div class="panel"><div class="label">Budget-Auslastung</div><div class="rings" id="rings"></div></div>
   <div class="panel bars"><div class="label">Kosten nach Modell · Monat</div><div id="models"><div class="dim small" style="margin-top:12px">Noch keine Daten.</div></div></div>
  </div>
+</section>
+
+<section class="panel" id="bizcard" style="margin-bottom:14px" hidden>
+ <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div class="label">Geschäfte · von Moneta gepflegt</div><span class="chip" id="bizupd"></span></div>
+ <div id="bizbody"></div>
 </section>
 
 <section class="panel" id="apicard" style="margin-bottom:14px">
@@ -1064,6 +1114,23 @@ function render(d) {
   if (d.models.length) { var mx = d.models[0].costCents || 1;
     $("models").innerHTML = d.models.map(function (m) { return '<div class="row"><span class="chip">' + esc(m.model) + '</span><span class="num">' + usd(m.costCents) + ' <span class="dim small">· ' + m.calls + "×</span></span><div class=\\"track\\"><i style=\\"width:" + Math.max(2, m.costCents / mx * 100) + '%"></i></div></div>'; }).join(""); }
 
+  var B = d.businesses;
+  $("bizcard").hidden = !B;
+  if (B) {
+    var ST = { idea: "Idee", testing: "Test", live: "Live", stopped: "Gestoppt" };
+    $("bizupd").textContent = B.error ? B.error : B.updated ? "aktualisiert " + ago(B.updated) : "";
+    var cards = (B.businesses || []).map(function (b) {
+      var p = b.revenueUsd - b.costUsd;
+      var k = Object.keys(b.kpis).map(function (n) { return '<div class="kv"><span class="dim">' + esc(n) + "</span><span>" + esc(b.kpis[n]) + "</span></div>"; }).join("");
+      return '<div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>' + esc(b.name) + '</b><span class="bst ' + esc(b.status) + '">' + esc(ST[b.status] || b.status || "?") + "</span></div>" +
+        '<div class="dim small" style="margin:4px 0 10px">' + esc(b.type || "") + (b.started ? " · seit " + esc(time(b.started)) : "") + (b.url ? ' · <a href="' + esc(b.url) + '" target="_blank" rel="noopener">öffnen</a>' : "") + "</div>" +
+        '<div style="display:flex;gap:16px;margin-bottom:8px"><div><div class="label">Umsatz</div><div class="num sm pos">' + money(b.revenueUsd) + '</div></div><div><div class="label">Kosten</div><div class="num sm">' + money(b.costUsd) + '</div></div><div><div class="label">Ergebnis</div><div class="num sm ' + (p >= 0 ? "pos" : "neg") + '">' + money(p, true) + "</div></div></div>" +
+        k + (b.notes ? '<div class="dim small" style="margin-top:8px">' + esc(b.notes) + "</div>" : "") + "</div>";
+    }).join("");
+    var lg = (B.log || []).map(function (l) { return '<div><span class="dim">' + esc(time(l.ts)) + "</span> " + esc(l.text) + "</div>"; }).join("");
+    $("bizbody").innerHTML = (cards ? '<div class="biz">' + cards + "</div>" : '<div class="dim small" style="margin-top:12px">Noch keine Geschäfte eingetragen.</div>') +
+      (lg ? '<div class="label" style="margin-top:16px">Logbuch</div><div class="list" style="margin-top:6px">' + lg + "</div>" : "");
+  }
   var A = d.api;
   if (A) {
     $("apinote").textContent = "Ø " + A.avgMs + " ms Antwortzeit";
