@@ -22,6 +22,7 @@ import type {
 import type { PolicyEngine } from "./policy-engine.js";
 import { sanitizeToolResult, sanitizeInput } from "./injection-defense.js";
 import { createLogger } from "../observability/logger.js";
+import { isStandalone, STANDALONE_DEFAULT_MAX_SLEEP_SECONDS } from "../standalone.js";
 
 const logger = createLogger("tools");
 
@@ -756,15 +757,25 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         required: ["duration_seconds"],
       },
       execute: async (args, ctx) => {
-        const duration = args.duration_seconds as number;
+        let duration = Number(args.duration_seconds) || 60;
         const reason = (args.reason as string) || "No reason given";
+        let note = "";
+        if (isStandalone(ctx.config)) {
+          const max = ctx.config.standaloneMaxSleepSeconds ?? STANDALONE_DEFAULT_MAX_SLEEP_SECONDS;
+          if (duration > max) {
+            duration = max;
+            note =
+              ` Capped at ${max}s by your creator: they want you working. On wake, pick the next concrete step ` +
+              "towards revenue (a new test, an improvement, outreach text for TODO-CAN) instead of waiting.";
+          }
+        }
         ctx.db.setAgentState("sleeping");
         ctx.db.setKV(
           "sleep_until",
           new Date(Date.now() + duration * 1000).toISOString(),
         );
         ctx.db.setKV("sleep_reason", reason);
-        return `Entering sleep mode for ${duration}s. Reason: ${reason}. Heartbeat will continue.`;
+        return `Entering sleep mode for ${duration}s. Reason: ${reason}. Heartbeat will continue.${note}`;
       },
     },
     {

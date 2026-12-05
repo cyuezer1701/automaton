@@ -81,6 +81,8 @@ export interface AutomatonConfig {
   standaloneBudgetCents?: number;
   /** Standalone mode: the budget renews every calendar month (UTC) instead of being a one-time total. */
   standaloneBudgetMonthly?: boolean;
+  /** Standalone: longest sleep the agent may choose, in seconds (default 3600). */
+  standaloneMaxSleepSeconds?: number;
   /** Standalone mode: public IP or hostname used for exposed ports. */
   publicHost?: string;
 }

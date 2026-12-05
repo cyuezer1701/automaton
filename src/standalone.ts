@@ -19,6 +19,9 @@ import type { AutomatonConfig, ConwayClient } from "./types.js";
 export const STANDALONE_ENV = "AUTOMATON_STANDALONE";
 
 /** Tools that need Conway Cloud or move money around; hidden in standalone mode. */
+/** Longest self-chosen sleep in standalone mode unless the config says otherwise. */
+export const STANDALONE_DEFAULT_MAX_SLEEP_SECONDS = 3600;
+
 export const STANDALONE_DISABLED_TOOLS = new Set<string>([
   "topup_credits",
   "transfer_credits",
