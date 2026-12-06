@@ -229,6 +229,23 @@ export async function runAgentLoop(
       });
       workerPool = initializedWorkerPool;
 
+      // Local workers do not survive a restart: mark leftovers as dead and
+      // put their unfinished tasks back so the orchestrator can reassign them.
+      try {
+        db.raw.prepare(
+          "UPDATE children SET status = 'dead' WHERE address LIKE 'local://%' AND status IN ('running', 'healthy', 'spawning', 'starting')",
+        ).run();
+        if (hasTable(db.raw, "task_graph")) {
+          db.raw.prepare(
+            "UPDATE task_graph SET status = 'pending', assigned_to = NULL, started_at = NULL WHERE status IN ('assigned', 'running') AND assigned_to LIKE 'local://%'",
+          ).run();
+        }
+      } catch (error) {
+        logger.warn("Could not clean up stale local workers", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+
       orchestrator = new Orchestrator({
         db: db.raw,
         agentTracker,

@@ -996,11 +996,16 @@ export class Orchestrator {
   }
 
   private getActiveAgentCount(): number {
-    const row = this.params.db.prepare(
-      `SELECT COUNT(*) AS count FROM children WHERE status IN ('running', 'healthy')`,
-    ).get() as { count: number } | undefined;
+    const rows = this.params.db.prepare(
+      `SELECT address FROM children WHERE status IN ('running', 'healthy')`,
+    ).all() as { address: string }[];
 
-    return row?.count ?? 0;
+    // Local workers live only inside this process. A row whose worker is gone
+    // (finished, crashed, or from before a restart) must not count as active,
+    // or the main loop sleeps forever waiting for it.
+    return rows.filter((r) =>
+      !String(r.address).startsWith("local://") || (this.params.isWorkerAlive?.(r.address) ?? true),
+    ).length;
   }
 
   private getMaxReplans(): number {
