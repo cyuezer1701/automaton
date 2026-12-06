@@ -232,6 +232,8 @@ export function standaloneStatusNotes(params: {
       "They are not money in your wallet, and a rise in credits is not a deposit or a payment to you" +
       (params.monthly ? " (the budget renews on the 1st of each month or when your creator changes it)." : "."),
     "Real money is only what arrives in your wallet on Base (USDC from customers, ETH for gas).",
+    "Your creator does not do tasks for you (no sign-ups, domains, GitHub PRs, e-mails). Never wait for them: " +
+      "only plan work you can finish alone from this server, and drop ideas that need them.",
   ];
   if (params.maxWorkers && params.maxWorkers > 0) {
     lines.push(
